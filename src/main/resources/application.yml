@@ -1,0 +1,107 @@
+spring:
+  application:
+    name: tomato-live
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    # T-002 adds the real migrations; a missing location must not stop the app meanwhile.
+    fail-on-missing-locations: false
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/tomato}
+    username: ${POSTGRES_USER:tomato}
+    password: ${POSTGRES_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # Fail fast so a hung Redis never stalls requests (rate limiter fails open).
+      timeout: 500ms
+      connect-timeout: 2s
+  docker:
+    compose:
+      enabled: false
+
+server:
+  shutdown: graceful
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  # /docs is served by shared.docs.DocsController (200, no redirect); only the UI assets come from springdoc.
+  swagger-ui:
+    path: /swagger-ui.html
+    disable-swagger-default-url: true
+  show-actuator: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}
+    ttl: ${JWT_TTL:PT24H}
+  dispatch:
+    workers: ${DISPATCH_WORKERS:4}
+    offer-timeout-seconds: ${DISPATCH_OFFER_TIMEOUT_SECONDS:30}
+    rider-offline-after-seconds: ${RIDER_OFFLINE_AFTER_SECONDS:60}
+    batching-enabled: ${BATCHING_ENABLED:true}
+    # Search radii (metres) tried in order until a rider can be offered the order.
+    radius-steps-m: ${DISPATCH_RADIUS_STEPS_M:2000,4000,6000}
+    idle-sleep-ms: ${DISPATCH_IDLE_SLEEP_MS:250}
+    candidate-limit: ${DISPATCH_CANDIDATE_LIMIT:50}
+  eval:
+    enabled: ${EVAL_ENABLED:false}
+    spread-km: ${EVAL_SPREAD_KM:1.5}
+    token-ttl: ${EVAL_TOKEN_TTL:P7D}
+  webhook:
+    secret: ${PAYMENT_WEBHOOK_SECRET:}
+    tolerance-seconds: ${WEBHOOK_TOLERANCE_SECONDS:300}
+    duplicate-status: ${WEBHOOK_DUPLICATE_STATUS:409}
+    auto-accept-on-payment: ${AUTO_ACCEPT_ON_PAYMENT:false}
+  eta:
+    speed-kmh: ${ETA_SPEED_KMH:20}
+  llm:
+    provider: ${LLM_PROVIDER:none}
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-3.8-flash}
+    groq-api-key: ${GROQ_API_KEY:}
+    groq-model: ${GROQ_MODEL:openai/gpt-oss-120b}
+    gemini-base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
+    groq-base-url: ${GROQ_BASE_URL:https://api.groq.com/openai/v1}
+    # connect, one HTTP call, and the whole question (all tool rounds); any overrun falls back to the rule-based answer
+    connect-timeout: ${LLM_CONNECT_TIMEOUT:PT2S}
+    call-timeout: ${LLM_CALL_TIMEOUT:PT8S}
+    total-timeout: ${LLM_TOTAL_TIMEOUT:PT10S}
+    # unset = provider default (recommended for Gemini 3); set e.g. 0.2 to pin it
+    temperature: ${LLM_TEMPERATURE:}
+  surge:
+    enabled: ${SURGE_ENABLED:true}
+    interval-ms: ${SURGE_INTERVAL_MS:5000}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+  default-item-price: ${DEFAULT_ITEM_PRICE:199.00}
+  location-sampling-enabled: ${LOCATION_SAMPLING_ENABLED:true}
+  demo-seed: ${DEMO_SEED:false}
+  demo:
+    # Required in the prod profile for the demo admin to be created; other profiles fall back to Demo@12345.
+    admin-password: ${DEMO_ADMIN_PASSWORD:}
+  cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:}

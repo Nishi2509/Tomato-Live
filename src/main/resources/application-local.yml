@@ -1,0 +1,16 @@
+# Local run: docker compose up is started by spring-boot-docker-compose; connection details come from it.
+spring:
+  docker:
+    compose:
+      enabled: true
+      file: compose.yaml
+      lifecycle-management: start-only
+
+app:
+  eval:
+    enabled: true
+  demo-seed: true
+
+logging:
+  level:
+    com.tomatolive: DEBUG

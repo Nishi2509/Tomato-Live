@@ -1,0 +1,24 @@
+spring:
+  data:
+    redis:
+      # Tests share one busy laptop (several Maven forks + Docker Desktop); prod keeps 500 ms.
+      timeout: 3s
+  docker:
+    compose:
+      enabled: false
+
+app:
+  support:
+    # Tests call DelayService.sweep() themselves; the 60 s job must not race with them.
+    delay-sweep-enabled: false
+  eval:
+    enabled: true
+  dispatch:
+    workers: 2
+  surge:
+    # Tests that need surge set their own interval; elsewhere the calculator must not write
+    # BUSY/SURGE levels that widen radii in the middle of an unrelated test.
+    interval-ms: 3600000
+  webhook:
+    # Test-only value; the real secret is injected via PAYMENT_WEBHOOK_SECRET on the deployment.
+    secret: whsec_unit_test_only

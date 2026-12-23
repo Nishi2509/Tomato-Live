@@ -1,0 +1,31 @@
+target/
+target-*/
+.mvn/wrapper/maven-wrapper.jar
+!.mvn/wrapper/maven-wrapper.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+.sts4/
+nbproject/
+nbbuild/
+*.swp
+
+# secrets and local env
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Obsidian project vault (documentation, not part of the repo)
+Tomato Live/

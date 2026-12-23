@@ -1,0 +1,20 @@
+# Obsidian vault (documentation, never part of the image)
+Tomato Live/
+# Secrets and local state
+.env
+.env.*
+!.env.example
+# Build output and VCS
+target/
+target-*/
+.git/
+.gitignore
+.gitattributes
+.idea/
+.vscode/
+*.iml
+# Not needed to build the image
+compose*.yaml
+deploy/
+sim/
+*.md
