@@ -19,7 +19,7 @@ final class Policies {
 
     static final Map<String, Limit> DEFAULT_LIMITS = Map.of(
             "login", new Limit(10, Duration.ofMinutes(1), 60),
-            "support", new Limit(10, Duration.ofMinutes(1), 5),
+            "support", new Limit(10, Duration.ofMinutes(1), 10),
             "ping", new Limit(2, Duration.ofSeconds(1), 30),
             "orders", new Limit(20, Duration.ofSeconds(1), 300),
             "webhook", new Limit(200, Duration.ofSeconds(1), 1000),

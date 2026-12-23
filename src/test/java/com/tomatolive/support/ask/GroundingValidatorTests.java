@@ -81,6 +81,67 @@ class GroundingValidatorTests {
         assertThat(check(answer, Fixtures.ready()).violations()).isEmpty();
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "After checking I see your order is delivered.",
+                "After checking, I see your order is delivered.",
+                "No worries your order has been delivered.",
+                "No worries, your order has been delivered.",
+                "I can see rider details are missing but it was delivered.",
+                "If you wonder where it is, your order is delivered."
+            })
+    void aWordFarBeforeTheMentionDoesNotCancelTheClaim(String answer) {
+        assertThat(check(answer, Fixtures.ready()).violations()).contains("status_mismatch:DELIVERED_but_READY");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Your order is ready and not delivered yet.",
+                "Your order is not delivered yet.",
+                "Your order isn't delivered yet.",
+                "Your order has not yet been delivered.",
+                "Your order is ready and should be picked up soon."
+            })
+    void aNegationRightBeforeTheMentionStillCancelsIt(String answer) {
+        assertThat(check(answer, Fixtures.ready()).violations()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Rider picked it up already.",
+                "The rider has picked it up.",
+                "It was dispatched and is out.",
+                "The rider left the restaurant with your food.",
+                "As expected your order was delivered.",
+                "I cannot believe it is delivered.",
+                "Yet your order is delivered.",
+                "It is not late it was delivered.",
+                "Your order is complete.",
+                "Your order is at your door.",
+                "Your order is at your doorstep."
+            })
+    void hallucinatedProgressIsRejectedOnAReadyOrder(String answer) {
+        assertThat(check(answer, Fixtures.ready()).grounded()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Your order is ready. No rider has been assigned yet.",
+                "Your order is ready. No rider assigned yet.",
+                "Your order is ready, waiting for a rider to be assigned.",
+                "Your order is ready, looking for a rider to be assigned.",
+                "Your order is ready. No rider has accepted yet."
+            })
+    void sayingThatNoRiderIsAssignedIsGrounded(String answer) {
+        OrderFacts f = lateReady(DelayReason.NO_RIDER_AVAILABLE, null);
+        assertThat(f.riderAssigned()).isFalse();
+        assertThat(check(answer, f).violations()).isEmpty();
+    }
+
     @Test
     void anEarlierStatusIsAllowedOnlyInThePastTense() {
         OrderFacts f = pickedUp();

@@ -41,6 +41,11 @@
 		}
 	}
 
+	# The webhook body is capped at 64 KB in the app; refuse anything above 1 MB at the edge first.
+	request_body /api/payments/webhook {
+		max_size 1MB
+	}
+
 	reverse_proxy app:8080 {
 		# SSE: flush every write immediately instead of buffering.
 		flush_interval -1

@@ -29,6 +29,10 @@ spring:
 
 server:
   shutdown: graceful
+  tomcat:
+    # An early 413 (webhook raw-body cap) leaves the body unread; Tomcat drains up to this much so the client
+    # still gets the response instead of a reset (default 2 MB). Caddy caps the webhook at 1 MB in front.
+    max-swallow-size: 8MB
 
 springdoc:
   api-docs:

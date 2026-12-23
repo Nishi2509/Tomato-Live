@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.tomatolive.dispatch.application.AcceptService;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.TestPropertySource;
 
@@ -17,6 +18,7 @@ import org.springframework.test.context.TestPropertySource;
             "app.rate-limit.enabled=false",
             "app.surge.interval-ms=3600000"
         })
+@DisabledIfEnvironmentVariable(named = "BATCHING_ENABLED", matches = "(?i)false") // the flag-off regression run
 class BatchingTests extends BatchingTestBase {
 
     @Autowired

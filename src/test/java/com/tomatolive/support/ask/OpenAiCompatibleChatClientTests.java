@@ -34,12 +34,17 @@ class OpenAiCompatibleChatClientTests {
     }
 
     private OpenAiCompatibleChatClient client(String provider, boolean toolName) {
+        return client(provider, toolName, null);
+    }
+
+    private OpenAiCompatibleChatClient client(String provider, boolean toolName, Double temperature) {
         return new OpenAiCompatibleChatClient(
                 provider,
                 server.baseUrl() + "/",
                 "test-key",
                 "test-model",
                 toolName,
+                temperature,
                 Duration.ofSeconds(2),
                 mapper,
                 meters);
@@ -71,12 +76,42 @@ class OpenAiCompatibleChatClientTests {
         JsonNode body = mapper.readTree(request.body());
         assertThat(body.get("model").asString()).isEqualTo("test-model");
         assertThat(body.get("tool_choice").asString()).isEqualTo("auto");
-        assertThat(body.get("temperature").asDouble()).isEqualTo(0.2);
+        assertThat(body.has("temperature")).isFalse();
         assertThat(body.get("messages").get(0).get("role").asString()).isEqualTo("user");
         assertThat(body.get("tools")).hasSize(6);
         assertThat(body.get("tools").get(0).get("function").get("name").asString())
                 .isEqualTo("get_order");
         assertThat(calls("gemini", "success")).isEqualTo(1);
+    }
+
+    @Test
+    void aConfiguredTemperatureIsSent() {
+        server.handler = r -> StubLlmServer.Reply.ok(StubLlmServer.text("Hello"));
+
+        client("gemini", true, 0.3).chat(user("hi"), AskTools.definitions(mapper), LONG);
+
+        assertThat(mapper.readTree(server.requests.get(0).body())
+                        .get("temperature")
+                        .asDouble())
+                .isEqualTo(0.3);
+    }
+
+    @Test
+    void toolsWithoutArgumentsHaveNoParametersAndNoToolHasEmptyProperties() {
+        server.handler = r -> StubLlmServer.Reply.ok(StubLlmServer.text("Hello"));
+
+        client("gemini", true).chat(user("hi"), AskTools.definitions(mapper), LONG);
+
+        JsonNode tools = mapper.readTree(server.requests.get(0).body()).get("tools");
+        for (JsonNode t : tools) {
+            JsonNode fn = t.get("function");
+            if ("list_my_active_orders".equals(fn.get("name").asString())) {
+                assertThat(fn.has("parameters")).isFalse();
+            } else {
+                assertThat(fn.get("parameters").get("properties")).isNotEmpty();
+            }
+        }
+        assertThat(mapper.writeValueAsString(tools)).doesNotContain("\"properties\":{}");
     }
 
     @Test

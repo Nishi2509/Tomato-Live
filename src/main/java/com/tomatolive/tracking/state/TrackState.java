@@ -58,6 +58,22 @@ public record TrackState(
                 eta);
     }
 
+    /** The same state with the status and rider replaced by the committed values from the order row. */
+    public TrackState withStatusAndRider(OrderStatus newStatus, UUID newRiderId) {
+        return new TrackState(
+                orderId,
+                newStatus,
+                paymentStatus,
+                customerId,
+                newRiderId,
+                pickup,
+                drop,
+                prepMinutes,
+                prepEnd,
+                promisedAt,
+                lastEta);
+    }
+
     public boolean terminal() {
         return status.isTerminal();
     }

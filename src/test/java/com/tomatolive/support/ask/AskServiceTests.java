@@ -20,7 +20,6 @@ import com.tomatolive.support.delay.DelayReason;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -94,7 +93,7 @@ class AskServiceTests {
 
     private AskService service(LlmClient client, Duration total) {
         var llmProps = new AppProperties.Llm(
-                "gemini", "k", "m", "k", "m", "u", "u", Duration.ofSeconds(2), Duration.ofSeconds(8), total);
+                "gemini", "k", "m", "k", "m", "u", "u", Duration.ofSeconds(2), Duration.ofSeconds(8), total, null);
         var props = new AppProperties(null, null, null, null, null, llmProps, null, null, null, true, false, List.of());
         return new AskService(
                 client,
@@ -449,7 +448,27 @@ class AskServiceTests {
         assertThat(toolResults.get(1)).isEqualTo("{\"error\":\"invalid_arguments\"}");
         assertThat(toolResults.get(2)).isEqualTo("{\"error\":\"invalid_arguments\"}");
         assertThat(toolResults.get(3)).contains("\"status\":\"READY\"");
-        assertThat(Arrays.asList(result.toolsUsed().toArray())).contains("get_order");
+        assertThat(result.toolsUsed()).containsExactly("get_order");
+    }
+
+    @Test
+    void toolsUsedListsOnlyKnownToolsAndNeverTheModelsOwnNames() {
+        String longName = "x".repeat(500);
+        script(toolTurn("drop_all_tables", longName, "get_order"), textTurn("Your order is ready."));
+
+        var result = service().ask(CUSTOMER, "status", Fixtures.ORDER);
+
+        assertThat(result.fallback()).isFalse();
+        assertThat(result.toolsUsed()).containsExactly("get_order");
+    }
+
+    @Test
+    void theRuleBasedFallbackListsOnlyTheToolsItRan() {
+        var none = new ScriptedLlm("none", false);
+
+        var result = service(none, Duration.ofSeconds(10)).ask(CUSTOMER, "status", Fixtures.ORDER);
+
+        assertThat(result.toolsUsed()).containsExactly("get_order", "get_eta", "classify_delay");
     }
 
     @Test

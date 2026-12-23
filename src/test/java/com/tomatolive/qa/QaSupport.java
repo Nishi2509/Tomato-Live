@@ -295,6 +295,57 @@ public abstract class QaSupport extends IntegrationTest {
         return r.jsonPath().getMap("$");
     }
 
+    /**
+     * Runs one delay-classifier sweep like the 60 s job would. The service is not an exposed type of its module
+     * (Modulith would reject a compile-time reference from this package), so it is reached by name.
+     */
+    protected void sweepDelays() {
+        try {
+            Object service = ctx.getBean(Class.forName("com.tomatolive.support.delay.DelayService"));
+            service.getClass().getMethod("sweep").invoke(service);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // ---- keep-alive reads for the load suites -------------------------------------------------------------------
+    // RestAssured opens a new socket for every call. The load suites poll hundreds of times a second; on Windows the
+    // TIME_WAIT sockets of that (more than 15,000 in one run) exhaust the ephemeral ports and fail unrelated suites
+    // later in the same JVM ("Address already in use: connect"). The JDK client reuses connections.
+
+    private static final java.net.http.HttpClient KEEP_ALIVE = java.net.http.HttpClient.newBuilder()
+            .version(java.net.http.HttpClient.Version.HTTP_1_1)
+            .build();
+
+    /** Status code and body of a GET with a Bearer token, over a pooled keep-alive connection. */
+    public record Plain(int status, String body) {
+        public java.util.List<java.util.Map<String, Object>> list(String path) {
+            return io.restassured.path.json.JsonPath.from(body).getList(path);
+        }
+
+        public Object path(String path) {
+            return io.restassured.path.json.JsonPath.from(body).get(path);
+        }
+    }
+
+    protected Plain plainGet(String token, String path) {
+        try {
+            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(
+                            java.net.URI.create("http://localhost:" + port + path))
+                    .header("Authorization", "Bearer " + token)
+                    .GET()
+                    .build();
+            java.net.http.HttpResponse<String> response =
+                    KEEP_ALIVE.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            return new Plain(response.statusCode(), response.body());
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     protected Response riderView(Actor rider) {
         return as(rider.token()).get("/api/riders/" + rider.id());
     }

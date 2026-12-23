@@ -47,11 +47,11 @@ class RateLimitHttpTests extends RateLimitIntegrationBase {
     @Test
     void exceedingTheLimitGives429ProblemAndRecoversAfterRefill() throws Exception {
         String token = token();
-        // support: burst 5, 10 per minute (one token per 6 s)
-        for (int i = 0; i < 5; i++) {
+        // support: burst 10, 10 per minute (one token per 6 s)
+        for (int i = 0; i < 10; i++) {
             var ok = call("POST", "/api/support/ask", token);
             assertThat(ok.statusCode()).as("request %d", i).isNotEqualTo(429);
-            assertThat(ok.headers().firstValue("X-RateLimit-Limit")).contains("5");
+            assertThat(ok.headers().firstValue("X-RateLimit-Limit")).contains("10");
         }
         double before =
                 meters.counter("ratelimit.rejections", "policy", "support").count();
@@ -60,7 +60,7 @@ class RateLimitHttpTests extends RateLimitIntegrationBase {
         assertThat(limited.statusCode()).isEqualTo(429);
         assertThat(limited.headers().firstValue("Content-Type").orElse("")).startsWith("application/problem+json");
         assertThat(limited.headers().firstValue("Retry-After")).contains("6");
-        assertThat(limited.headers().firstValue("X-RateLimit-Limit")).contains("5");
+        assertThat(limited.headers().firstValue("X-RateLimit-Limit")).contains("10");
         assertThat(limited.headers().firstValue("X-RateLimit-Remaining")).contains("0");
         assertThat(limited.headers().firstValue("X-RateLimit-Reset")).isPresent();
         assertThat(limited.headers().firstValue("X-Trace-Id")).isPresent();
@@ -80,7 +80,7 @@ class RateLimitHttpTests extends RateLimitIntegrationBase {
     void bucketsAreIndependentPerPrincipal() throws Exception {
         String a = token();
         String b = token();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 10; i++) {
             call("POST", "/api/support/ask", a);
         }
         assertThat(call("POST", "/api/support/ask", a).statusCode()).isEqualTo(429);

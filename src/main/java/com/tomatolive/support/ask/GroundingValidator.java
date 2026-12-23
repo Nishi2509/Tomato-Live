@@ -6,6 +6,7 @@ import com.tomatolive.support.delay.DelayReason;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,11 +44,32 @@ class GroundingValidator {
     private static final Pattern CLAUSE_SPLIT = Pattern.compile(
             "(?<![0-9])[.!?;:,\\n](?![0-9])|\\b(?:and|but|so|however|though|although|while|because)\\b", FLAGS);
 
-    /** Words that turn a mention into a non-claim: negation, future, condition. */
+    /**
+     * Words that turn a mention into a non-claim: negation, future, condition. They only count
+     * within {@link #NON_CLAIM_WINDOW} tokens before the mention, so "after checking I see it is
+     * delivered" or "no worries it has been delivered" stay claims. "to be" counts only when it
+     * sits directly before the mention ("ready to be picked up").
+     */
     private static final Pattern NON_CLAIM = Pattern.compile(
-            "\\b(?:not|no|never|yet|until|once|when|whenever|before|after|will|would|shall|soon|going to|to be|should|"
-                    + "expected|if|unless|can be|may|might|could|cannot|neither|nor|without|instead of)\\b|n't\\b",
+            "\\b(?:not|never|until|once|whenever|will|would|shall|soon|going to|should|"
+                    + "unless|can be|might|neither|nor|without|instead of)\\b|n't\\b|\\bno (?:riders?|drivers?|couriers?|one)\\b|\\bto be$",
             FLAGS);
+
+    /**
+     * Cancellers for "a rider is assigned" claims. Wider than {@link #NON_CLAIM}: "no rider
+     * assigned yet", "waiting for a rider to be assigned" and "looking for a rider" all say the
+     * opposite of the claim.
+     */
+    private static final Pattern RIDER_NON_CLAIM = Pattern.compile(
+            "\\b(?:not|no|never|yet|until|once|whenever|will|would|shall|soon|going to|should|unless|can be|might|"
+                    + "neither|nor|without|instead of|to be|waiting for|looking for|searching for)\\b|n't\\b",
+            FLAGS);
+
+    /** Where a new statement starts inside a comma-less run, so a negation before it does not reach past it. */
+    private static final Pattern SUBJECT_VERB =
+            Pattern.compile("\\b(?:it|it's|order|he|she|they)\\s+(?:is|was|has|had|were|are)\\b", FLAGS);
+
+    private static final int NON_CLAIM_WINDOW = 4;
 
     private static final Pattern PAST_MARKER =
             Pattern.compile("\\b(?:was|were|has been|had been|have been|already|earlier|previously|got)\\b", FLAGS);
@@ -69,12 +91,13 @@ class GroundingValidator {
                 p("\\bready\\b|waiting for (?:a )?(?:rider|driver|courier)|awaiting (?:a )?(?:rider|driver|courier)"));
         STATUS_WORDS.put(
                 OrderStatus.PICKED_UP,
-                p("picked[ _]up|\\bpicked_up\\b|on (?:the|its|his|her|their|your) way|out for delivery|\\ben route\\b"
-                        + "|heading (?:to you|your way|towards you)|\\bcollected\\b|on its route"));
+                p(
+                        "picked\\s+(?:\\w+\\s+){0,2}up|\\bpicked_up\\b|\\bdispatched\\b|left the restaurant|\\bout with\\b|on (?:the|its|his|her|their|your) way|out for delivery|\\ben route\\b"
+                                + "|heading (?:to you|your way|towards you)|\\bcollected\\b|on its route"));
         STATUS_WORDS.put(
                 OrderStatus.DELIVERED,
                 p(
-                        "\\bdelivered\\b|\\bhas arrived\\b|\\bhave arrived\\b|\\barrived\\b|handed (?:over|off)|dropped off|reached you"));
+                        "\\bdelivered\\b|order (?:is|was|has been) complete[d]?\\b|at your door(?:step)?\\b|\\bhas arrived\\b|\\bhave arrived\\b|\\barrived\\b|handed (?:over|off)|dropped off|reached you"));
         STATUS_WORDS.put(OrderStatus.CANCELLED, p("\\bcancel+ed\\b|\\bcancelled\\b|\\bcanceled\\b"));
     }
 
@@ -293,7 +316,7 @@ class GroundingValidator {
     }
 
     private static void checkRider(String clause, OrderFacts facts, List<String> out) {
-        if (!facts.riderAssigned() && claims(RIDER_ASSIGNED_CLAIM, clause, true)) {
+        if (!facts.riderAssigned() && claims(RIDER_ASSIGNED_CLAIM, clause, RIDER_NON_CLAIM, true)) {
             out.add("rider_not_assigned");
         }
     }
@@ -407,22 +430,38 @@ class GroundingValidator {
     }
 
     private static boolean claims(Pattern pattern, String clause) {
-        return claims(pattern, clause, false);
+        return claims(pattern, clause, NON_CLAIM, false);
     }
 
-    /** @param negationInsideCancels whether a negation inside the match itself ("has not been assigned") makes it a non-claim */
-    private static boolean claims(Pattern pattern, String clause, boolean negationInsideCancels) {
+    /** @param negationInsideCancels whether a canceller inside the match itself ("has not been assigned") makes it a non-claim */
+    private static boolean claims(Pattern pattern, String clause, Pattern canceller, boolean negationInsideCancels) {
         Matcher m = pattern.matcher(clause);
         while (m.find()) {
             boolean cancelled =
-                    NON_CLAIM.matcher(clause.substring(0, m.start())).find()
+                    canceller.matcher(window(clause.substring(0, m.start()))).find()
                             || (negationInsideCancels
-                                    && NON_CLAIM.matcher(m.group()).find());
+                                    && canceller.matcher(m.group()).find());
             if (!cancelled) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** The last few tokens before a mention, cut at the start of the latest "it was"-style statement. */
+    private static String window(String before) {
+        Matcher m = SUBJECT_VERB.matcher(before);
+        int start = 0;
+        while (m.find()) {
+            // "once it is picked up": the canceller belongs to this statement, so do not cut after it
+            String[] head = before.substring(0, m.start()).strip().split("\\s+");
+            if (!NON_CLAIM.matcher(head[head.length - 1]).find()) {
+                start = m.start();
+            }
+        }
+        String[] tokens = before.substring(start).strip().split("\\s+");
+        int from = Math.max(0, tokens.length - NON_CLAIM_WINDOW);
+        return String.join(" ", Arrays.copyOfRange(tokens, from, tokens.length));
     }
 
     private static List<String> clauses(String text) {

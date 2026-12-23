@@ -95,7 +95,7 @@ class TrackService {
         // the snapshot goes first even if an event already arrived
         TrackState current;
         try {
-            current = store.get(orderId).orElse(state);
+            current = committed(store.get(orderId).orElse(state));
             hub.offerFirst(client, snapshot(current).withRetry());
         } catch (RuntimeException e) {
             // no emitter is returned, so no callback would ever release the client
@@ -111,6 +111,19 @@ class TrackService {
             reconciler.schedule(() -> reconcile(client, current.orderId()), reconcileMs, TimeUnit.MILLISECONDS);
         }
         return emitter;
+    }
+
+    /**
+     * The Redis track hash is refreshed asynchronously after commit, so right after a change it still shows the
+     * previous status and rider. Status and rider come from the order row; location and ETA stay on Redis.
+     */
+    private TrackState committed(TrackState cached) {
+        List<StatusQuery.Row> rows = statuses.find(List.of(cached.orderId()));
+        if (rows.isEmpty()) {
+            return cached;
+        }
+        StatusQuery.Row row = rows.get(0);
+        return cached.withStatusAndRider(OrderStatus.valueOf(row.status()), row.riderId());
     }
 
     private void reconcile(TrackHub.Client client, UUID orderId) {

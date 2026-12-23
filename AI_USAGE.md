@@ -1,0 +1,69 @@
+# AI usage log
+
+This project was built with AI coding agents (Claude Code) working under human direction. This page says what the AI did, what the human decided, how the output was checked, and what the review process caught. It records process; it is not a claim about anything not written down here.
+
+## Setup: one lead agent, specialist subagents
+
+Claude Code ran as a **Lead** in the main session and delegated each task to a subagent with a fixed role and model tier:
+
+| Role | Tier | Did |
+|---|---|---|
+| Lead (main session) | Opus-class | Requirements analysis, sizing, the plan and task breakdown, dispatching tasks, reviewing results, small fixes after review rounds, QA triage, session notes |
+| Architect, Researcher | Opus-class | Architecture, data model, ADRs, technology checks |
+| Developer | Sonnet-class | Implemented one task at a time with tests |
+| Code reviewer | Sonnet-class | Reviewed each finished task against its acceptance criteria and returned APPROVE or CHANGES_REQUESTED |
+| QA engineer | Sonnet-class | Black-box tests over HTTP per milestone, bug reports |
+| Helper | Haiku-class | Running commands, summaries, documentation drafts (including the first drafts of these documents) |
+
+Project memory lived in a private notes vault (requirements, architecture, 17 decision records, task notes, QA reports, session logs). It is not part of this repository; the essentials are restated in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+The loop per task: the Lead wrote a task note (scope, files owned, acceptance criteria) → a developer built it and wrote tests → a reviewer reviewed it → fix rounds until approved (after three rounds the Lead fixed the rest directly) → milestone QA. The work was 23 tasks over three days (2026-12-21 to 2026-12-23).
+
+## What the human decided and did
+
+- **Requirements:** supplied the assignment, answered open questions, and approved the plan at a gate before any code was written (2026-12-22). Stack choices were the human's: Java 17, a modular monolith, SSE, backend first and a frontend later, Oracle Cloud hosting.
+- **Gates:** plan approval before coding, and approval before anything irreversible or outward-facing (the first deploy is a second gate and has not happened yet). Defaults for four open questions (lenient request bodies, 409 on a replayed webhook, amount in major units or minor units, our own tool names) were proposed by the Lead and accepted at the first gate.
+- **Git:** agents were forbidden to commit, stage or push. The human reviews and commits everything, using a helper that only drafts commit messages.
+- **Things only the human can provide:** the cloud VM, the DNS name, the LLM API key and the production admin password. None is in the repo.
+- Items still open for the human: the live provider check, the deployment, and the submission declaration.
+
+> Author's statement on personal review of the code: _to be written by the author before submission._
+
+## What the AI generated
+
+Essentially all of the code, tests, migrations, deployment files and the first drafts of the documentation. The human directed, answered questions, approved gates and committed; it should not be read as having typed the code.
+
+## How output was verified
+
+- **Tests per task:** every task note lists acceptance criteria; developers wrote tests for each, against real PostgreSQL and Redis through Testcontainers (never an in-memory substitute). A reviewer re-ran the task's tests independently.
+- **Architecture test:** `ModularityTests` (Spring Modulith) fails the build on a forbidden module dependency or cycle.
+- **Race tests:** concurrent accepts, accept versus expiry at the 30 s boundary, accept versus cancel, capacity under load, and a mini evaluator (100 riders, 300 orders). They sample the database invariants every 15 ms and fail on any deadlock log line, failed job or constraint violation. They were repeated ten times; a test that only counted 200 and 409 and hid the cause of a failure was changed to report every status.
+- **Independent QA:** a separate QA agent tested through HTTP only, for M1-M2 and M3 (reports: 0 critical or major bugs, 6 minor, all fixed). M4-M5 QA is still to do.
+- **Simulator and load runs:** 100 riders and 200 or 300 orders with signed webhooks, results in the [README](README.md#simulator-and-results). Both invariants (`double_assignments`, `riders_over_capacity`) were 0 in every recorded run.
+- **A real local deployment check:** the production compose stack was run locally through Caddy and exercised end to end.
+- **Not verified yet:** a call to a real Gemini or Groq model (no key was available; the client was tested against a fake model and a local stub server), the deployment on a public host, and ping latency on that host.
+
+## Defects the AI review and QA process caught
+
+These were found by reviewers, QA, test runs or the simulator, not by the agent that wrote the code.
+
+1. **Deadlock in the dispatch claim (race tests).** The first claim query, `FOR UPDATE OF j, o SKIP LOCKED`, kept the lock on a job row when it skipped an order that was already locked. Workers then held jobs they had not claimed and deadlocked against accepts. The mini-evaluator test logged `deadlock detected`. Fix: lock the order with `SKIP LOCKED`, then lock its job row in a second statement. A reviewer had earlier found rider-row deadlocks (about 21 per stress run) from one transaction releasing one rider and reserving another; the fix was one rider row per transaction. The race tests now fail on any deadlock log line.
+2. **Connection-pool deadlock in tracking (code review).** After-commit listeners ran while the request still held its database connection and each needed a second one (a new transaction), so 16 concurrent order creates exhausted a pool of 10 and hung the build's rate-limit test. Fix: hand the work to a bounded executor and never need a second connection while holding one.
+3. **SSE ordering and gaps (three review rounds).** Redis pub/sub messages were dispatched on a thread per message, so a `status` could arrive after the `end` that followed it; clients could receive duplicate status events; an event published between the snapshot and the subscription could be lost; a dropped `end` left a stream open for 30 minutes. Fixes: per-order lanes, one dispatch thread, per-client dedupe, a connect-time reconcile, a periodic catch-up, and an ordering test.
+4. **Webhook with a form-encoded body (local stack check).** A correctly signed body sent without `Content-Type: application/json` (plain `curl -d`) failed with 401, because Spring consumed the body as form parameters before the signature check, and a malformed one returned 500. Fix: a filter that captures the raw bytes and presents the request as JSON. A test covers it.
+5. **JWT in proxy logs (local stack check).** The Caddy access log filter removed `?access_token=`, but the reverse proxy's "aborting with incomplete response" warning, logged whenever an SSE client disconnects early, printed the full URL including the customer's token. Fix: a global log filter. It still needs a re-check in the next full run.
+6. **Hallucination gaps in the AI answer validator (two review rounds).** Cancelling a claim on any negation anywhere in the clause let "After checking, I can see your order is delivered" and "No worries, your order has been delivered" pass on a READY order; "the rider has picked it up" was not recognised as PICKED_UP; and true statements such as "no rider has been assigned yet" were rejected. Also, the tool schema with an empty `properties` object would likely have made Gemini reject every call. After the fixes the validator checks a short window before each mention and has separate rules for rider claims; the Lead signed it off knowing some comma-less run-ons may still slip through, with the rule-based answer as the backstop.
+7. **Smaller catches:** the first dispatch version could exclude the only nearby rider for 5 minutes after one expired offer (a fallback pass was added); the simulator exposed Redis command timeouts as HTTP 500 (now 503 with `Retry-After`); QA found fractional quantities silently truncated, a NUL character and a huge exponent amount causing 500s, a latitude beyond 85.05 causing a 500, and non-owner access answering 404 where the contract says 403.
+
+## Where the AI process went wrong
+
+- A change of behaviour (non-owner 404 to 403) was approved after a targeted test run that missed a test still expecting 404; the Lead fixed it and recorded the lesson to grep every test for the old behaviour.
+- Parallel agents sharing one `target/` directory corrupted each other's builds, and a sibling's half-written test configuration broke shared test contexts. Builds now use a per-task directory, and reviewers run task-scoped tests.
+- Scheduled jobs inside unrelated tests caused flaky failures twice; the test profile now disables them.
+- Unfamiliar-API risk: the stack is new (Spring Boot 4.2, Jackson 3, Testcontainers 2), so online examples targeted older versions; library versions and the Java 17 support were checked against official documentation and recorded.
+- One bonus task (batching) was stopped mid-work, left in a broken state, and completed by a fresh developer reading the current files.
+- The LLM provider assumptions (endpoints, model names, thought-signature handling) were written from documentation, not from a live call.
+
+## Where the process decisions are recorded
+
+Every decision with lasting impact has a recorded rationale in the project's private decision log; the trade-offs are summarised in the final section of [ARCHITECTURE.md](ARCHITECTURE.md#key-trade-offs).

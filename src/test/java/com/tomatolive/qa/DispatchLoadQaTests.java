@@ -74,12 +74,12 @@ class DispatchLoadQaTests extends DispatchRealTtlQaBase {
                             return;
                         }
                         try {
-                            Response res = offersResponse(r);
-                            if (res.statusCode() >= 500) {
+                            Plain res = plainGet(r.token(), "/api/riders/" + r.id() + "/offers");
+                            if (res.status() >= 500) {
                                 serverErrors.incrementAndGet();
                                 return;
                             }
-                            List<Map<String, Object>> offers = res.jsonPath().getList("offers");
+                            List<Map<String, Object>> offers = res.list("offers");
                             for (Map<String, Object> o : offers) {
                                 String offerId = String.valueOf(o.get("offer_id"));
                                 String orderId = String.valueOf(o.get("order_id"));
@@ -125,8 +125,10 @@ class DispatchLoadQaTests extends DispatchRealTtlQaBase {
                         } catch (java.util.concurrent.RejectedExecutionException e) {
                             // the run is over
                         } catch (RuntimeException e) {
-                            unexpected.incrementAndGet();
-                            violations.add(e.toString());
+                            if (!stop.get()) {
+                                unexpected.incrementAndGet();
+                                violations.add(e.toString());
+                            }
                         }
                     },
                     i * 5L,
@@ -198,7 +200,9 @@ class DispatchLoadQaTests extends DispatchRealTtlQaBase {
         int done = 0;
         while (System.nanoTime() < deadline) {
             done = (int) orderIds.stream()
-                    .filter(id -> "DELIVERED".equals(get(ownerOf.get(id), id).path("status")))
+                    .filter(id -> "DELIVERED"
+                            .equals(plainGet(ownerOf.get(id).token(), "/api/orders/" + id)
+                                    .path("status")))
                     .count();
             if (done == orders) {
                 break;

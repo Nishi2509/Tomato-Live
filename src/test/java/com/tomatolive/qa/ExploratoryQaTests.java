@@ -114,10 +114,39 @@ class ExploratoryQaTests extends QaSupport {
             assertThat(res.statusCode()).as("amount %s", amount).isIn(400, 422);
         }
         assertThat((String) get(c, id).path("payment_status")).isEqualTo("UNPAID");
-        // very large raw body, correctly signed
+    }
+
+    /**
+     * BUG-009 (open): a body of 3 MB is answered by dropping the connection (the 64 KB cap in the webhook filter
+     * answers 413 while the client is still sending, and Tomcat resets the socket after swallowing 2 MB), so the
+     * client sees an IOException instead of a 413 problem document. Up to 1.5 MB the 413 arrives (see the next test).
+     */
+    @Test
+    void aThreeMegabyteWebhookBodyIsRefusedWithoutDroppingTheConnection() {
+        Actor c = actors.customers().get(0);
+        Actor r = actors.restaurants().get(0);
+        String id = placeOk(c, r);
         String big = "{\"id\":\"evt_" + UUID.randomUUID() + "\",\"type\":\"payment.succeeded\",\"pad\":\""
                 + "y".repeat(3_000_000) + "\",\"data\":{\"order_id\":\"" + id + "\",\"amount\":1}}";
-        assertNo5xx(postWebhook(big, signature(SECRET, now(), big)));
+        Response res = postWebhook(big, signature(SECRET, now(), big));
+        assertThat(res.statusCode()).isEqualTo(413);
+    }
+
+    /** BUG-009: the webhook body is capped at 64 KB; a bigger one must get a clean 413, not a dropped connection. */
+    @Test
+    void webhookBodiesOverTheCapGetACleanProblemResponse() {
+        Actor c = actors.customers().get(0);
+        Actor r = actors.restaurants().get(0);
+        String id = placeOk(c, r);
+        for (int size : new int[] {70_000, 500_000, 1_500_000}) {
+            String big = "{\"id\":\"evt_" + UUID.randomUUID() + "\",\"type\":\"payment.succeeded\",\"pad\":\""
+                    + "y".repeat(size) + "\",\"data\":{\"order_id\":\"" + id + "\",\"amount\":1}}";
+            Response res = postWebhook(big, signature(SECRET, now(), big));
+            assertThat(res.statusCode()).as("%d bytes", size).isEqualTo(413);
+            assertThat(res.contentType()).contains("json");
+            assertThat(res.asString()).doesNotContain("Exception").doesNotContain("at com.");
+        }
+        assertThat((String) get(c, id).path("payment_status")).isEqualTo("UNPAID");
     }
 
     /** BUG-004: a NUL character in an item name makes Postgres reject the insert, surfacing as 500. */

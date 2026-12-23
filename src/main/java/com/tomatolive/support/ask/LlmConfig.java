@@ -48,6 +48,14 @@ class LlmConfig {
         }
         log.info("AI support uses provider {} with model {}", provider, model);
         return new OpenAiCompatibleChatClient(
-                provider, baseUrl, apiKey, model, toolMessageName, llm.temperature(), llm.connectTimeout(), mapper, meters);
+                provider,
+                baseUrl,
+                apiKey,
+                model,
+                toolMessageName,
+                llm.temperature(),
+                llm.connectTimeout(),
+                mapper,
+                meters);
     }
 }

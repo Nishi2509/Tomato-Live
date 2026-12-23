@@ -146,7 +146,7 @@ class AskEndpointTests extends AskIntegrationBase {
         Map<String, Object> body = Map.of("question", "where", "order_id", id);
 
         // burst of 5, then 429 with a ProblemDetail
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 10; i++) {
             asCustomer().body(body).post("/api/support/ask").then().statusCode(200);
         }
         asCustomer().body(body).post("/api/support/ask").then().statusCode(429);

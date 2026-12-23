@@ -126,9 +126,7 @@ class FleetRaceTests extends RaceTestBase {
             }
             assertThat(count("SELECT count(*) FROM assignment")).isEqualTo(30);
             assertStatsClean();
-            assertThat(count("SELECT count(*) FROM offer WHERE batched AND status = 'ACCEPTED'"))
-                    .as("batched offers that were accepted (batching really happened)")
-                    .isPositive();
+            assertBatchingHappened();
             System.out.println("capacity: batchedAccepted="
                     + count("SELECT count(*) FROM offer WHERE batched AND status = 'ACCEPTED'") + " of accepted="
                     + count("SELECT count(*) FROM offer WHERE status = 'ACCEPTED'"));
@@ -193,9 +191,7 @@ class FleetRaceTests extends RaceTestBase {
             assertThat(count("SELECT count(*) FROM dispatch_job WHERE status = 'PENDING'"))
                     .isZero();
             assertStatsClean();
-            assertThat(count("SELECT count(*) FROM offer WHERE batched AND status = 'ACCEPTED'"))
-                    .as("batched offers that were accepted (batching really happened)")
-                    .isPositive();
+            assertBatchingHappened();
             System.out.println("mini-evaluator: batchedAccepted="
                     + count("SELECT count(*) FROM offer WHERE batched AND status = 'ACCEPTED'") + " of accepted="
                     + count("SELECT count(*) FROM offer WHERE status = 'ACCEPTED'"));
@@ -214,5 +210,17 @@ class FleetRaceTests extends RaceTestBase {
                 .statusCode(200)
                 .body("double_assignments", equalTo(0))
                 .body("riders_over_capacity", equalTo(0));
+    }
+
+    /** With BATCHING_ENABLED=false (the regression run) no offer may be batched; otherwise some must. */
+    private void assertBatchingHappened() {
+        long batched = count("SELECT count(*) FROM offer WHERE batched AND status = 'ACCEPTED'");
+        if ("false".equalsIgnoreCase(System.getenv("BATCHING_ENABLED"))) {
+            assertThat(batched).as("batching is off").isZero();
+        } else {
+            assertThat(batched)
+                    .as("batched offers that were accepted (batching really happened)")
+                    .isPositive();
+        }
     }
 }

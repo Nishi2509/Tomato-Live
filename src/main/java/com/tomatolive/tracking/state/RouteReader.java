@@ -15,6 +15,10 @@ import org.springframework.stereotype.Component;
  * order's drop-off, which is what the ETA calculator's {@code routeStops} wants. A route that is
  * missing, unreadable or does not mention the order is "stale": the result is empty and the caller
  * uses the direct ETA.
+ *
+ * <p>The route is rewritten on accept, delivery and cancel, not on pickup. After the first pickup the
+ * stored route still holds that pickup stop, which can only lengthen the walk, so a batched ETA may
+ * over-estimate until the next rewrite; it never under-estimates.
  */
 @Component
 class RouteReader {
