@@ -16,12 +16,13 @@ Stack: Java 17, Spring Boot 4.2.1 (Spring Modulith 2.2), PostgreSQL 18, Redis 8.
 5. [Evaluator walkthrough with curl](#evaluator-walkthrough-with-curl)
 6. [Live tracking channel (SSE)](#live-tracking-channel-sse)
 7. [Payment webhook signing](#payment-webhook-signing)
-8. [Feature status](#feature-status)
-9. [Known limitations](#known-limitations)
-10. [Testing](#testing)
-11. [Simulator and results](#simulator-and-results)
-12. [Why the packages are organised by module, not by layer](#why-the-packages-are-organised-by-module-not-by-layer)
-13. [Deployment](#deployment)
+8. [Web UI](#web-ui)
+9. [Feature status](#feature-status)
+10. [Known limitations](#known-limitations)
+11. [Testing](#testing)
+12. [Simulator and results](#simulator-and-results)
+13. [Why the packages are organised by module, not by layer](#why-the-packages-are-organised-by-module-not-by-layer)
+14. [Deployment](#deployment)
 
 ## Quick start
 
@@ -39,7 +40,7 @@ On Windows PowerShell use `$env:PAYMENT_WEBHOOK_SECRET="whsec_local_example"; .\
 - `PAYMENT_WEBHOOK_SECRET` is the HMAC secret for `POST /api/payments/webhook`. Without it the webhook answers 503 (outside the `prod` profile the app still starts). Use any string locally; the deployment uses the secret the assignment names.
 - `JWT_SECRET` is optional outside `prod`: a random key is generated per process, so tokens stop working after a restart. In `prod` it is required (at least 32 bytes).
 - To start only the databases yourself: `docker compose up -d` (this is the local-development `compose.yaml`: Postgres and Redis only).
-- `compose.yaml` publishes host ports **5432** and **6379**. If another Postgres or Redis already uses them, stop it or change the left-hand port in `compose.yaml` and set `DB_URL` / `REDIS_PORT` to match.
+- `compose.yaml` publishes host ports **5432** and **6379**. If another Postgres or Redis already uses them, set `POSTGRES_HOST_PORT` and/or `REDIS_HOST_PORT` (for example `6380`) before starting; Spring Boot picks up the mapped port automatically.
 
 Build and test:
 
@@ -90,7 +91,7 @@ All settings are environment variables. `.env.example` lists them with placehold
 | `DEFAULT_ITEM_PRICE` | `199.00` | Price used for an order item that is not on the menu and carries no price |
 | `LOCATION_SAMPLING_ENABLED` | `true` | Periodic location samples to Postgres (history for delay analysis, not on the ping path) |
 | `LLM_PROVIDER` | `none` | `gemini`, `groq` or `none` |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | empty / `gemini-3.8-flash` | **Optional** |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | empty / `gemini-3.5-flash-lite` | **Optional** |
 | `GROQ_API_KEY`, `GROQ_MODEL` | empty / `openai/gpt-oss-120b` | **Optional** |
 | `GEMINI_BASE_URL`, `GROQ_BASE_URL` | the providers' OpenAI-compatible endpoints | Only for tests or a proxy |
 | `LLM_CONNECT_TIMEOUT`, `LLM_CALL_TIMEOUT`, `LLM_TOTAL_TIMEOUT` | `PT2S`, `PT8S`, `PT10S` | Any overrun falls back to the rule-based answer |
@@ -252,6 +253,20 @@ curl -N "$BASE/api/orders/$ORDER/track?access_token=$CUST"       # browser-style
 
 The body is verified as raw bytes whatever its `Content-Type` (a form-encoded `curl -d` works). Only PAID orders can move PLACED to ACCEPTED, enforced both in the state machine and by a database CHECK. With `AUTO_ACCEPT_ON_PAYMENT=false` (default) the restaurant makes the ACCEPTED call after payment.
 
+## Web UI
+
+An optional demo UI is served by the app itself at `/` (for example `http://localhost:8080/`, or `<LIVE_URL>/`). It is plain HTML, CSS and JavaScript in `src/main/resources/static/` (no build step, no npm) and uses only the endpoints in the [API overview](#api-overview) and the SSE stream, on the same origin. Leaflet 1.9.4 (from unpkg, with an integrity hash) and OpenStreetMap tiles draw the maps, so the browser needs internet access for the maps. Only `GET /`, `/index.html` and `/app/**` are public; every `/api/**` rule is unchanged. The token is kept in `sessionStorage`; API text is inserted as text, never as HTML. Errors appear as a toast with the problem `code` and `detail`.
+
+| Role | Screen |
+|---|---|
+| any | One-click demo logins for customer, restaurant and rider; for the admin the email is filled and the password is typed (in `prod` it is `DEMO_ADMIN_PASSWORD`) |
+| customer | Pick a demo restaurant (or type any restaurant id), menu, cart, place the order (a fresh `Idempotency-Key`, reused on a retry), my orders with Cancel while PLACED, and an order page with a live map (restaurant, drop-off, moving rider), status timeline, ETA, the stream state and an "Ask support" box. Payment is an admin step, the page says so |
+| restaurant | Own orders, refreshed every 3 s: Accept (optional prep minutes, needs a paid order), Ready, Cancel |
+| rider | Go online (a ping every 10 s), click the map to move, "Drive to pickup" and "Drive to customer" simulators (a ping every step), offers polled every 2 s with a 30 s countdown and Accept or Decline, Picked up and Delivered. The orders the rider accepted are remembered in the tab (`sessionStorage`) |
+| admin | Dispatch stats (`double_assignments` and `riders_over_capacity` shown green at 0), surge cells, delays, mock payment and cancel for any order |
+
+To take one order through all four roles you can use four browser windows (each keeps its own login) or a private window per role.
+
 ## Feature status
 
 "Independent QA" means a black-box pass by the QA agent over HTTP (reports in the project's private notes: M1-M2, M3 and M4-M6 are complete). Statuses are about what the code does today.
@@ -270,6 +285,7 @@ The body is verified as raw bytes whatever its `Content-Type` (a form-encoded `c
 | Bonus: rate limiting | Done | Redis Lua token bucket per user or IP, 429 with `Retry-After`; limits are generous on purpose |
 | Bonus: surge-aware assignment | Done | Per-cell demand/supply ratio gives NORMAL, BUSY or SURGE, which widens the search radius, relaxes batching and adds an ETA buffer. `GET /api/admin/surge`. The 30 s offer timeout is kept at every level because it is a tested contract. Independent QA: pass |
 | Bonus: batching | Done, default on (`BATCHING_ENABLED`) | A rider holding one order can be offered a second only if it is on the route (pickup and drop-off proximity); at most 2 orders per rider. Race runs with batching on; independent QA: pass (expiry, cancel of either order, at most 2 per rider, 0 double assignments) |
+| Demo web UI | Done | Optional browser UI at `/` (plain HTML/JS, no build, no new endpoints): login, customer ordering and live tracking map, restaurant, rider and admin screens. See [Web UI](#web-ui) |
 | Deployment, live link | **Not done yet** | Files and runbook are ready and the stack was verified locally through Caddy; the Oracle VM is not created. `<LIVE_URL>` is a placeholder |
 
 ## Known limitations

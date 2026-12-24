@@ -29,3 +29,4 @@ Thumbs.db
 
 # Obsidian project vault (documentation, not part of the repo)
 Tomato Live/
+deploy/oci-retry.log

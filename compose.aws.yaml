@@ -1,0 +1,24 @@
+# Override for a 4 GiB host (AWS EC2 c7i-flex.large). Use together with compose.prod.yaml:
+#   docker compose -f compose.prod.yaml -f compose.aws.yaml up -d --build
+# Same services and behaviour, smaller memory. AlwaysPreTouch is dropped: it only existed to keep
+# Oracle's A1 idle-memory check happy. Budget: app 1.6 GB + postgres 768 MB + redis 384 MB + caddy 128 MB,
+# which leaves about 1 GB for the OS.
+services:
+  app:
+    environment:
+      JAVA_OPTS: -Xms1g -Xmx1g -XX:+UseG1GC -XX:MaxMetaspaceSize=256m
+    mem_limit: 1600m
+
+  postgres:
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=60"]
+    mem_limit: 768m
+
+  redis:
+    command:
+      - sh
+      - -c
+      - >
+        exec redis-server --maxmemory 256mb --maxmemory-policy noeviction
+        --save "60 1000" --appendonly no
+        $${REDIS_PASSWORD:+--requirepass "$$REDIS_PASSWORD"}
+    mem_limit: 384m

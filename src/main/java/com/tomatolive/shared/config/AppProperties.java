@@ -52,7 +52,7 @@ public record AppProperties(
     public record Llm(
             @DefaultValue("none") String provider,
             String geminiApiKey,
-            @DefaultValue("gemini-3.8-flash") String geminiModel,
+            @DefaultValue("gemini-3.5-flash-lite") String geminiModel,
             String groqApiKey,
             @DefaultValue("openai/gpt-oss-120b") String groqModel,
 

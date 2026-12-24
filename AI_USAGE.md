@@ -27,7 +27,18 @@ The loop per task: the Lead wrote a task note (scope, files owned, acceptance cr
 - **Things only the human can provide:** the cloud VM, the DNS name, the LLM API key and the production admin password. None is in the repo.
 - Items still open for the human: the live provider check, the deployment, and the submission declaration.
 
-> Author's statement on personal review of the code: _to be written by the author before submission._
+> **Author's statement on personal review of the code.** 
+I directed the development of this project and take ownership of the final result. However, I want to be transparent that I did not personally write all the code, nor have I reviewed every line individually. My review focused primarily on application behaviour, architectural decisions, and overall functionality rather than a complete line-by-line code review.
+
+Before development began, I defined and clarified the requirements, selected the technology stack, and approved the implementation plan.
+
+I personally ran the application locally and tested the APIs end to end through Swagger, covering all four roles: Customer, Restaurant, Rider, and Admin. This included placing orders, processing payments through the mock gateway, restaurant acceptance and order preparation, rider offers, offer acceptance and decline scenarios, and live order tracking.
+
+I also tested the demonstration web UI in the browser. During development, I evaluated key product and architectural decisions, including the payment workflow, rider decline and reassignment behaviour, the absence of registration and menu APIs, and the timing of UI and additional feature development.
+
+I reviewed and committed every change myself; the coding agents were not permitted to commit directly.
+
+For internal code correctness, I relied on the review, testing, and QA processes documented in this submission. I am prepared to explain the architecture, design decisions, implementation approach, and relevant test cases during a technical walkthrough.
 
 ## What the AI generated
 

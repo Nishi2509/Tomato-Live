@@ -44,6 +44,9 @@ public class SecurityConfig {
         "/error"
     };
 
+    /** The demo web UI (src/main/resources/static): the page and its assets, read-only and anonymous. */
+    private static final String[] STATIC_UI = {"/", "/index.html", "/app/**"};
+
     @Bean
     ProblemAuthHandlers problemAuthHandlers(JsonMapper jsonMapper) {
         return new ProblemAuthHandlers(jsonMapper);
@@ -56,6 +59,10 @@ public class SecurityConfig {
                 .cors(c -> c.configurationSource(corsSource))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a.requestMatchers(HttpMethod.OPTIONS, "/**")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.GET, STATIC_UI)
+                        .permitAll()
+                        .requestMatchers(HttpMethod.HEAD, STATIC_UI)
                         .permitAll()
                         .requestMatchers(PUBLIC)
                         .permitAll()

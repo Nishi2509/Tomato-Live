@@ -2,7 +2,9 @@ package com.tomatolive.shared.security;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -94,6 +96,23 @@ class SecurityWebTests {
         // not mapped in this slice, so 404 (not 401) proves the security layer let them through
         mvc.perform(get("/actuator/health")).andExpect(status().isNotFound());
         mvc.perform(get("/api/eval/actors")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void demoUiIsServedAnonymouslyWhileTheApiStaysProtected() throws Exception {
+        // MockMvc does not follow the welcome-page forward, so "/" is checked by status and target
+        mvc.perform(get("/")).andExpect(status().isOk()).andExpect(forwardedUrl("index.html"));
+        mvc.perform(get("/index.html"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Tomato Live")));
+        mvc.perform(get("/app/app.js")).andExpect(status().isOk());
+        mvc.perform(get("/app/app.css")).andExpect(status().isOk());
+
+        assertProblem(mvc.perform(get("/api/orders")), 401, "unauthorized");
+        assertProblem(mvc.perform(get("/api/admin/dispatch/stats")), 401, "unauthorized");
+        // only reads are open: other methods on the UI paths still need a token
+        assertProblem(mvc.perform(post("/index.html")), 401, "unauthorized");
     }
 
     @Test
