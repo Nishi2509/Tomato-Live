@@ -217,7 +217,7 @@ class TrackingQaTests extends QaSupport {
                     .as("end is the last event")
                     .isEqualTo("end");
             assertThat(all.stream().filter(e -> "end".equals(e.name())).count()).isEqualTo(1);
-            // ids: strictly increasing where present, no duplicate id
+            // ids: non-decreasing where present, no duplicate id
             List<Long> ids = all.stream()
                     .filter(e -> e.id() != null)
                     .map(e -> Long.parseLong(e.id()))

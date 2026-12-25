@@ -54,6 +54,9 @@ class TrackHub implements MessageListener {
         private String riderId;
         private boolean ended;
 
+        /** Highest numeric id written to this stream; touched only by the drain task (one at a time). */
+        volatile long lastId = Long.MIN_VALUE;
+
         Client(UUID orderId, EventSink sink, int capacity) {
             this.orderId = orderId;
             this.sink = sink;
@@ -331,7 +334,7 @@ class TrackHub implements MessageListener {
         try {
             Frame frame;
             while (!client.closed.get() && (frame = client.queue.poll()) != null) {
-                client.sink.send(frame);
+                client.sink.send(monotonic(client, frame));
                 if (frame.last()) {
                     finish(client);
                     return;
@@ -349,6 +352,31 @@ class TrackHub implements MessageListener {
         if (!client.queue.isEmpty() && !client.closed.get()) {
             schedule(client);
         }
+    }
+
+    /**
+     * Last line of defence for "an id never goes backwards" (clients resume with Last-Event-ID). A frame can
+     * carry a lower id than one already written when a live event overtakes another in Redis, or a catch-up
+     * or snapshot read the sequence before a live event consumed the next number. The event is still
+     * delivered (it may be the {@code end}, or a status the client lacks); only its id is raised to the last
+     * one written, so the stream's ids are non-decreasing. Runs inside {@link #drain}, one task at a time per
+     * client.
+     */
+    private static Frame monotonic(Client client, Frame frame) {
+        if (frame.id() == null) {
+            return frame;
+        }
+        long id;
+        try {
+            id = Long.parseLong(frame.id());
+        } catch (NumberFormatException e) {
+            return frame;
+        }
+        if (id < client.lastId) {
+            return frame.withId(Long.toString(client.lastId));
+        }
+        client.lastId = id;
+        return frame;
     }
 
     private void drop(Client client, String reason) {

@@ -13,6 +13,7 @@ class PoliciesTests {
     @ParameterizedTest
     @CsvSource({
         "POST,/api/auth/login,login,true",
+        "POST,/api/auth/register,register,true",
         "POST,/api/support/ask,support,false",
         "POST,/api/riders/abc/location,ping,false",
         "POST,/api/orders,orders,false",

@@ -108,4 +108,6 @@ app:
   demo:
     # Required in the prod profile for the demo admin to be created; other profiles fall back to Demo@12345.
     admin-password: ${DEMO_ADMIN_PASSWORD:}
+    # POST /api/orders/{id}/pay for the order's customer (mock gateway). Off = the route answers 404.
+    customer-pay: ${DEMO_CUSTOMER_PAY:false}
   cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:}

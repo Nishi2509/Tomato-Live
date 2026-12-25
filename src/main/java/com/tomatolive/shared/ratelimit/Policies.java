@@ -19,6 +19,7 @@ final class Policies {
 
     static final Map<String, Limit> DEFAULT_LIMITS = Map.of(
             "login", new Limit(10, Duration.ofMinutes(1), 60),
+            "register", new Limit(5, Duration.ofMinutes(1), 5),
             "support", new Limit(10, Duration.ofMinutes(1), 10),
             "ping", new Limit(2, Duration.ofSeconds(1), 30),
             "orders", new Limit(20, Duration.ofSeconds(1), 300),
@@ -33,6 +34,7 @@ final class Policies {
     // First match wins; the catch-all comes last.
     private static final List<Rule> RULES = List.of(
             rule(HttpMethod.POST, "/api/auth/login", "login", true),
+            rule(HttpMethod.POST, "/api/auth/register", "register", true),
             rule(HttpMethod.POST, "/api/support/ask", "support", false),
             rule(HttpMethod.POST, "/api/riders/*/location", "ping", false),
             rule(HttpMethod.POST, "/api/orders", "orders", false),

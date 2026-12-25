@@ -67,6 +67,7 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       DEMO_SEED: ${DEMO_SEED:-true}
       DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_CUSTOMER_PAY: ${DEMO_CUSTOMER_PAY:-false}
     depends_on:
       postgres:
         condition: service_healthy

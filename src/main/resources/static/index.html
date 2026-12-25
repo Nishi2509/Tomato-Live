@@ -3,21 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tomato Live demo</title>
+  <meta name="theme-color" content="#cf2e22">
+  <title>Tomato Live</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="app/app.css">
 </head>
 <body>
   <header id="topbar">
-    <strong>Tomato Live</strong>
-    <span class="muted">demo UI on the public API</span>
+    <span class="brand" id="brand"></span>
     <span class="spacer"></span>
     <span id="who"></span>
-    <button id="logout" type="button" hidden>Log out</button>
+    <button id="logout" type="button" class="sm" hidden>Log out</button>
   </header>
   <main id="view"></main>
-  <div id="toasts" aria-live="polite"></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="app/app.js"></script>

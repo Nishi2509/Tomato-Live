@@ -15,6 +15,9 @@ public interface ActorDirectory {
 
     boolean customerExists(UUID customerId);
 
-    /** The restaurant's menu ordered by name; empty for an unknown restaurant. */
+    /** The restaurant's orderable (not hidden) menu ordered by name; empty for an unknown restaurant. */
     List<MenuItemInfo> menu(UUID restaurantId);
+
+    /** The restaurant's hidden items, so order pricing can reject them instead of guessing a price. */
+    List<MenuItemInfo> hiddenMenu(UUID restaurantId);
 }

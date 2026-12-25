@@ -2,10 +2,12 @@ package com.tomatolive.identity.internal;
 
 import com.tomatolive.shared.security.CurrentActor;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -13,14 +15,23 @@ import org.springframework.web.bind.annotation.RestController;
 class AuthController {
 
     private final AuthService auth;
+    private final RegistrationService registration;
 
-    AuthController(AuthService auth) {
+    AuthController(AuthService auth, RegistrationService registration) {
         this.auth = auth;
+        this.registration = registration;
     }
 
     @PostMapping("/login")
     LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return auth.login(request);
+    }
+
+    /** Public sign-up; always a CUSTOMER. Replies like login, so the client is signed in straight away. */
+    @PostMapping("/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    LoginResponse register(@Valid @RequestBody RegisterRequest request) {
+        return registration.registerCustomer(request);
     }
 
     @GetMapping("/me")

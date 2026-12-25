@@ -96,6 +96,13 @@ class SecurityWebTests {
         // not mapped in this slice, so 404 (not 401) proves the security layer let them through
         mvc.perform(get("/actuator/health")).andExpect(status().isNotFound());
         mvc.perform(get("/api/eval/actors")).andExpect(status().isNotFound());
+        // sign-up is public (reaches the 404, not a 401) while admin restaurant creation is not
+        mvc.perform(post("/api/auth/register")).andExpect(status().isNotFound());
+        assertProblem(mvc.perform(post("/api/admin/restaurants")), 401, "unauthorized");
+        assertProblem(
+                mvc.perform(post("/api/admin/restaurants").header("Authorization", bearer(Role.CUSTOMER))),
+                403,
+                "forbidden");
     }
 
     @Test

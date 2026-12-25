@@ -23,6 +23,10 @@ record Frame(String id, String event, String data, boolean retry, boolean last) 
         return event == null;
     }
 
+    Frame withId(String newId) {
+        return new Frame(newId, event, data, retry, last);
+    }
+
     Frame withRetry() {
         return new Frame(id, event, data, true, last);
     }

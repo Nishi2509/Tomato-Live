@@ -51,7 +51,14 @@ class ActorDirectoryImpl implements ActorDirectory {
 
     @Override
     public List<MenuItemInfo> menu(UUID restaurantId) {
-        return menus.findByRestaurantIdOrderByNameAscIdAsc(restaurantId).stream()
+        return menus.findByRestaurantIdAndAvailableTrueOrderByNameAscIdAsc(restaurantId).stream()
+                .map(m -> new MenuItemInfo(m.getId(), m.getName(), m.getPrice()))
+                .toList();
+    }
+
+    @Override
+    public List<MenuItemInfo> hiddenMenu(UUID restaurantId) {
+        return menus.findByRestaurantIdAndAvailableFalseOrderByNameAscIdAsc(restaurantId).stream()
                 .map(m -> new MenuItemInfo(m.getId(), m.getName(), m.getPrice()))
                 .toList();
     }

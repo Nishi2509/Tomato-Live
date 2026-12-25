@@ -3,6 +3,8 @@ package com.tomatolive.order.application;
 import com.tomatolive.identity.ActorDirectory;
 import com.tomatolive.identity.MenuItemInfo;
 import com.tomatolive.shared.config.AppProperties;
+import com.tomatolive.shared.web.ApiException;
+import com.tomatolive.shared.web.ErrorCode;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -36,6 +38,9 @@ class PricingService {
             if (match == null) {
                 match = matchByName(menu, line.name());
             }
+            if (match == null) {
+                rejectIfHidden(restaurantId, line);
+            }
             BigDecimal unit;
             UUID menuId = null;
             String name;
@@ -52,6 +57,24 @@ class PricingService {
                     menuId, name, line.quantity(), unit, unit.multiply(BigDecimal.valueOf(line.quantity()))));
         }
         return priced;
+    }
+
+    /**
+     * A hidden item must not slip through the unknown-item fallback (client price or default),
+     * so it is refused. Items that are simply not on the menu keep the existing fallback.
+     */
+    private void rejectIfHidden(UUID restaurantId, CreateOrderCommand.Line line) {
+        List<MenuItemInfo> hidden = directory.hiddenMenu(restaurantId);
+        if (hidden == null || hidden.isEmpty()) {
+            return;
+        }
+        MenuItemInfo match = matchById(hidden, line.itemId());
+        if (match == null) {
+            match = matchByName(hidden, line.name());
+        }
+        if (match != null) {
+            throw new ApiException(ErrorCode.BAD_REQUEST, "'" + match.name() + "' is not available right now.");
+        }
     }
 
     static BigDecimal total(List<Priced> priced) {

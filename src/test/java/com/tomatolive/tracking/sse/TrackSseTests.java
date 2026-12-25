@@ -57,6 +57,43 @@ class TrackSseTests extends TrackTestBase {
         }
     }
 
+    /** BUG-011: the sequence number and the publish are one atomic step, so concurrent publishers cannot interleave. */
+    @Test
+    void concurrentPublishersOfOneOrderDeliverIdsInOrder() throws Exception {
+        UUID order = insertOrder("ACCEPTED", null);
+        try (SseClient sse = follow(order, token(customer, Role.CUSTOMER))) {
+            assertThat(sse.next(WAIT).name()).isEqualTo("snapshot");
+            awaitSubscribed(order);
+            int threads = 8;
+            int each = 50;
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            for (int t = 0; t < threads; t++) {
+                pool.execute(() -> {
+                    try {
+                        go.await();
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    for (int i = 0; i < each; i++) {
+                        broadcaster.publish(order, "location", Map.of("lat", 12.9, "lng", 77.6));
+                    }
+                });
+            }
+            go.countDown();
+            List<Long> ids = new ArrayList<>();
+            while (ids.size() < threads * each) {
+                SseClient.Event e = sse.next(Duration.ofSeconds(10));
+                assertThat(e).as("event %d", ids.size() + 1).isNotNull();
+                if ("location".equals(e.name())) {
+                    ids.add(Long.parseLong(e.id()));
+                }
+            }
+            pool.shutdownNow();
+            assertThat(ids).isSorted().doesNotHaveDuplicates();
+        }
+    }
+
     // --- AC-006.1: who may subscribe -----------------------------------------------------------------
 
     @Test
@@ -148,7 +185,7 @@ class TrackSseTests extends TrackTestBase {
             assertThat(moved.get(1).json().path("basis").path("status").asString())
                     .isEqualTo("READY");
 
-            // ids are the order's sequence: strictly increasing
+            // ids are the order's sequence: non-decreasing
             long first = Long.parseLong(status.id());
             assertThat(Long.parseLong(moved.get(0).id())).isGreaterThan(first);
             assertThat(Long.parseLong(moved.get(1).id()))

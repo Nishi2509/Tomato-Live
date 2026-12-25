@@ -131,6 +131,40 @@ class TrackHubTests {
         assertThat(other.frames).isEmpty();
     }
 
+    /** BUG-011: Redis delivered id 9 before id 8; the client must never be shown an id lower than one it has. */
+    @Test
+    void anIdNeverGoesBackwardsEvenWhenEventsArriveOutOfOrder() throws Exception {
+        Sink sink = Sink.normal();
+        hub.register(order, sink);
+
+        redisMessage(order, 7, "location");
+        redisMessage(order, 9, "location");
+        redisMessage(order, 8, "location");
+        redisMessage(order, 10, "location");
+
+        List<String> ids = ids(sink, 4);
+        assertThat(ids.stream().map(Long::parseLong)).isSorted();
+        assertThat(ids).containsExactly("7", "9", "9", "10");
+    }
+
+    /** A late event keeps its payload (it may be the status or the end), only its id is held up. */
+    @Test
+    void aLateEventIsStillDeliveredAndTheEndStillEndsTheStream() throws Exception {
+        Sink sink = Sink.normal();
+        TrackHub.Client client = hub.register(order, sink, false);
+        hub.offerFirst(client, Frame.event("9", "snapshot", "{}").withRetry());
+
+        redisMessage(order, 8, "end");
+
+        Frame snapshot = sink.frames.poll(5, TimeUnit.SECONDS);
+        Frame end = sink.frames.poll(5, TimeUnit.SECONDS);
+        assertThat(snapshot.id()).isEqualTo("9");
+        assertThat(end).isNotNull();
+        assertThat(end.event()).isEqualTo("end");
+        assertThat(end.id()).isEqualTo("9");
+        Awaitility.await().atMost(Duration.ofSeconds(5)).until(sink.completed::get);
+    }
+
     @Test
     void subscribesOncePerOrderAndUnsubscribesWhenTheLastClientLeaves() {
         ChannelTopic topic = new ChannelTopic(TrackHub.CHANNEL_PREFIX + order);
@@ -247,10 +281,16 @@ class TrackHubTests {
         redisMessage(order, 5, "location"); // taken by the writer, which then waits at the gate
         Awaitility.await().atMost(Duration.ofSeconds(5)).until(() -> sink.entered.getCount() == 0);
         redisMessage(order, 6, "location"); // stays queued
+        // an id lower than the one already written is raised to it (BUG-011); the order of frames is what is tested
         hub.offerFirst(client, Frame.event("0", "snapshot", "{}"));
         gate.countDown();
 
-        assertThat(ids(sink, 3)).containsExactly("5", "0", "6");
+        List<Frame> frames = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            frames.add(sink.frames.poll(5, TimeUnit.SECONDS));
+        }
+        assertThat(frames).extracting(Frame::event).containsExactly("location", "snapshot", "location");
+        assertThat(frames).extracting(Frame::id).containsExactly("5", "5", "6");
     }
 
     @Test

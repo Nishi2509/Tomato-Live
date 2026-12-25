@@ -104,6 +104,8 @@ class FleetRaceTests extends RaceTestBase {
                         keepOnline(riders, north(100), north(300), north(500), north(700), north(900));
                         assertThat(count("SELECT count(*) FROM orders WHERE status = 'DELIVERED'"))
                                 .isEqualTo(30);
+                        // the client-side counter is bumped after the HTTP response, a moment after the DB row
+                        assertThat(app.delivered).hasValue(30);
                     });
 
             assertThat(sampler.violations)

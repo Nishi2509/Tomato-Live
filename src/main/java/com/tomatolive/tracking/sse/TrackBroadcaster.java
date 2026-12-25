@@ -1,9 +1,7 @@
 package com.tomatolive.tracking.sse;
 
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +24,15 @@ class TrackBroadcaster {
 
     private static final DefaultRedisScript<Long> NUMSUB =
             new DefaultRedisScript<>("return redis.call('PUBSUB', 'NUMSUB', ARGV[1])[2]", Long.class);
+
+    /** KEYS[1] sequence key; ARGV: channel, event (JSON string), data (JSON), sequence ttl seconds. */
+    private static final DefaultRedisScript<Long> PUBLISH = new DefaultRedisScript<>("""
+            local seq = redis.call('INCR', KEYS[1])
+            if seq == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4])) end
+            redis.call('PUBLISH', ARGV[1],
+              '{"id":' .. seq .. ',"event":' .. ARGV[2] .. ',"data":' .. ARGV[3] .. '}')
+            return seq
+            """, Long.class);
 
     private final StringRedisTemplate redis;
     private final JsonMapper mapper;
@@ -55,16 +62,15 @@ class TrackBroadcaster {
     /** Serialises {@code data} with the application mapper (snake_case) and publishes it. */
     void publish(UUID orderId, String event, Object data) {
         try {
-            String seqKey = "order:" + orderId + ":seq";
-            Long seq = redis.opsForValue().increment(seqKey);
-            if (seq != null && seq == 1L) {
-                redis.expire(seqKey, SEQ_TTL);
-            }
-            Map<String, Object> envelope = new LinkedHashMap<>();
-            envelope.put("id", seq);
-            envelope.put("event", event);
-            envelope.put("data", data);
-            redis.convertAndSend(channel(orderId), mapper.writeValueAsString(envelope));
+            // INCR and PUBLISH in one script: Redis runs it atomically, so two publishers of one order can
+            // never publish id 9 before id 8 (BUG-011). The envelope is built here around the pre-serialised data.
+            redis.execute(
+                    PUBLISH,
+                    List.of("order:" + orderId + ":seq"),
+                    channel(orderId),
+                    mapper.writeValueAsString(event),
+                    mapper.writeValueAsString(data),
+                    Long.toString(SEQ_TTL.toSeconds()));
         } catch (RuntimeException e) {
             log.warn("could not publish the {} event of order {}", event, orderId, e);
         }

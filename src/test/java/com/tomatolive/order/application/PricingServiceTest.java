@@ -1,12 +1,15 @@
 package com.tomatolive.order.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.tomatolive.identity.ActorDirectory;
 import com.tomatolive.identity.MenuItemInfo;
 import com.tomatolive.shared.config.AppProperties;
+import com.tomatolive.shared.web.ApiException;
+import com.tomatolive.shared.web.ErrorCode;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
@@ -49,6 +52,26 @@ class PricingServiceTest {
         assertThat(priced.get(0).lineTotal()).isEqualByComparingTo("21.00");
         assertThat(priced.get(1).unitPrice()).isEqualByComparingTo("199.00");
         assertThat(priced.get(1).name()).isEqualTo("Item");
+    }
+
+    @Test
+    void hiddenItemIsRejectedByIdAndByNameButAvailableItemsStillPrice() {
+        MenuItemInfo hidden = new MenuItemInfo(UUID.randomUUID(), "Soup", new BigDecimal("80.00"));
+        when(directory.hiddenMenu(RESTAURANT)).thenReturn(List.of(hidden));
+
+        assertThatThrownBy(() -> pricing.price(
+                        RESTAURANT,
+                        List.of(new CreateOrderCommand.Line(hidden.id().toString(), null, 1, null))))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).code())
+                .isEqualTo(ErrorCode.BAD_REQUEST);
+        assertThatThrownBy(() -> pricing.price(
+                        RESTAURANT, List.of(new CreateOrderCommand.Line(null, " SOUP ", 1, new BigDecimal("1")))))
+                .isInstanceOf(ApiException.class);
+        assertThat(pricing.price(RESTAURANT, List.of(new CreateOrderCommand.Line(null, "Biryani", 1, null))))
+                .hasSize(1);
+        assertThat(pricing.price(RESTAURANT, List.of(new CreateOrderCommand.Line(null, "Other", 1, null))))
+                .hasSize(1);
     }
 
     @Test

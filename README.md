@@ -99,6 +99,7 @@ All settings are environment variables. `.env.example` lists them with placehold
 | `CORS_ALLOWED_ORIGINS` | empty | Comma-separated origins for a future browser frontend |
 | `DEMO_SEED` | `false` in the app; `true` in `.env.example` and `compose.prod.yaml` | Create the demo accounts |
 | `DEMO_ADMIN_PASSWORD` | empty | Password of `admin@tomato.test`. In `prod` the admin is **not created** while this is empty |
+| `DEMO_CUSTOMER_PAY` | `false` | `true` enables `POST /api/orders/{id}/pay` (the order's own customer pays through the mock gateway, same effects as the admin mock payment). When `false` the route answers 404 |
 
 **The LLM keys are optional.** With `LLM_PROVIDER=none`, or a provider selected without its key, `POST /api/support/ask` answers from a deterministic rule-based responder that reads the same order data. The same fallback is used on any provider timeout, error, rate limit, or when the model's answer fails the grounding check (`"fallback": true` in the response).
 
