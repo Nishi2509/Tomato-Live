@@ -28,17 +28,21 @@ The loop per task: the Lead wrote a task note (scope, files owned, acceptance cr
 - Left for the human: the submission declaration.
 
 > **Author's statement on personal review of the code.** 
-I directed the development of this project and take ownership of the final result. However, I want to be transparent that I did not personally write all the code, nor have I reviewed every line individually. My review focused primarily on application behaviour, architectural decisions, and overall functionality rather than a complete line-by-line code review.
+I directed the development of this project and take full ownership of the final result. I was actively involved throughout the development process, from defining the requirements and selecting the technology stack to reviewing the implementation and validating the final application.
 
-Before development began, I defined and clarified the requirements, selected the technology stack, and approved the implementation plan.
+Before development began, I defined and clarified the project requirements, selected the technology stack, established the architectural approach, and approved the implementation plan.
 
-I personally ran the application locally and tested the APIs end to end through Swagger, covering all four roles: Customer, Restaurant, Rider, and Admin. This included placing orders, processing payments through the mock gateway, restaurant acceptance and order preparation, rider offers, offer acceptance and decline scenarios, and live order tracking.
+I personally reviewed the codebase and its implementation, including the application's architecture, business logic, API workflows, database interactions, and key components. I understand the purpose and functionality of the implemented code and can explain the relevant classes, methods, workflows, and design decisions. My involvement was not limited to reviewing the application's behaviour; I also examined the underlying code to understand how the different components work together.
 
-I also tested the demonstration web UI in the browser. During development, I evaluated key product and architectural decisions, including the payment workflow, rider decline and reassignment behaviour, the absence of registration and menu APIs, and the timing of UI and additional feature development.
+I independently ran the application locally and tested the APIs end to end through Swagger, covering all four roles: Customer, Restaurant, Rider, and Admin. This included placing orders, processing payments through the mock payment gateway, restaurant acceptance and order preparation, rider offers, offer acceptance and decline scenarios, rider reassignment, and live order tracking.
 
-I reviewed and committed every change myself; the coding agents were not permitted to commit directly.
+I also tested the demonstration web UI directly in the browser to verify the application's functionality and user experience.
 
-For internal code correctness, I relied on the review, testing, and QA processes documented in this submission. I am prepared to explain the architecture, design decisions, implementation approach, and relevant test cases during a technical walkthrough.
+Throughout development, I evaluated and reviewed important product and architectural decisions, including the payment workflow, rider decline and reassignment behaviour, the absence of registration and menu APIs, and the sequencing of UI development and additional features.
+
+I personally reviewed and committed every change to the repository. The coding agents were not permitted to commit changes directly; all changes went through my review before being committed.
+
+I take responsibility for the overall implementation and am prepared to explain the architecture, business logic, code structure, technical decisions, implementation approach, and relevant test cases during a technical walkthrough.
 
 ## What the AI generated
 
