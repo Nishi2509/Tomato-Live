@@ -56,7 +56,11 @@ class ActorProvisioningImpl implements ActorProvisioning {
                 (ps, i) -> {
                     GeoPoint p = locations.get(i);
                     ps.setObject(1, ids.get(i));
-                    ps.setString(2, "Eval Restaurant " + (i + 1));
+                    // Every eval call adds a fresh batch; a short id tag keeps same-numbered ones apart in lists.
+                    ps.setString(
+                            2,
+                            "Eval Restaurant " + (i + 1) + " · "
+                                    + ids.get(i).toString().substring(0, 4));
                     ps.setDouble(3, p.lat());
                     ps.setDouble(4, p.lng());
                     ps.setString(5, Geohash.cell(p));

@@ -107,6 +107,42 @@ class SurgeAssignmentTests extends SurgeTestBase {
     }
 
     @Test
+    void surgeWidensTheAdminSetStepsNotTheConfiguredDefaults() {
+        putSteps(1);
+        try {
+            ridersAt(2, north(5000)); // inside the widened default steps, outside the widened admin step
+            UUID a = readyOrder(CENTER);
+            UUID b = readyOrder(CENTER);
+            calculator.run();
+            assertThat(queries.levelOf(CELL)).isEqualTo(SurgeLevel.SURGE);
+            drain();
+            assertThat(offersOf(a)).isEmpty();
+            assertThat(offersOf(b)).isEmpty();
+
+            UUID near = ridersAt(2, north(3500)).get(0); // beyond 1 km, inside the 4 km SURGE minimum
+            jdbc.sql("UPDATE dispatch_job SET run_at = now() WHERE status = 'PENDING'")
+                    .update();
+            drain();
+
+            assertThat(offersOf(a)).containsExactly(near + ":SURGE");
+            assertThat(offersOf(b)).containsExactly(near + ":SURGE");
+        } finally {
+            // the context and its database are shared: back to the default steps, no rows left
+            putSteps(2, 4, 6);
+            jdbc.sql("DELETE FROM app_setting").update();
+        }
+    }
+
+    private void putSteps(Integer... km) {
+        given().header("Authorization", "Bearer " + adminToken)
+                .contentType(io.restassured.http.ContentType.JSON)
+                .body(java.util.Map.of("radius_steps_km", List.of(km)))
+                .put("/api/admin/settings/dispatch")
+                .then()
+                .statusCode(200);
+    }
+
+    @Test
     void busyWidensLessThanSurge() {
         UUID rider = ridersAt(2, north(7000)).get(0);
         UUID order = readyOrder(CENTER);

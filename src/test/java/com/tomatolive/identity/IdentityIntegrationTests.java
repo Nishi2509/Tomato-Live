@@ -159,7 +159,7 @@ class IdentityIntegrationTests extends IntegrationTest {
         int users = jdbc.sql("SELECT count(*) FROM app_user WHERE email LIKE '%@tomato.test'")
                 .query(Integer.class)
                 .single();
-        assertThat(users).isEqualTo(1 + 2 + 2 + 3);
+        assertThat(users).isEqualTo(1 + 3 + 3 + 3); // admin, customers, restaurants, riders
         assertThat(jdbc.sql("SELECT count(*) FROM rider WHERE capacity = 2 AND active_load = 0 AND pending_offers = 0")
                         .query(Integer.class)
                         .single())
@@ -180,7 +180,7 @@ class IdentityIntegrationTests extends IntegrationTest {
                                 + " WHERE r.name LIKE 'Demo %'")
                         .query(Integer.class)
                         .single())
-                .isEqualTo(6);
+                .isEqualTo(9);
     }
 
     @Test

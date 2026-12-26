@@ -35,6 +35,29 @@
     add(el, kids);
   }
 
+  /**
+   * For a box that is refreshed in the background: paint(data, build) rebuilds it only when the data
+   * changed, so focus, caret and scroll are left alone otherwise. When it does rebuild, keyboard focus
+   * goes back to the same node (a reused input) or to the one with the same data-key.
+   * paint.reset() forces the next rebuild, for example to re-enable a button.
+   */
+  function painter(box) {
+    let last = null;
+    const paint = (data, build) => {
+      const next = JSON.stringify(data);
+      if (next === last) return;
+      const focused = box.contains(document.activeElement) ? document.activeElement : null;
+      fill(box, build());
+      last = next;
+      if (!focused) return;
+      const key = focused.dataset.key;
+      const again = box.contains(focused) ? focused : key && box.querySelector('[data-key="' + CSS.escape(key) + '"]');
+      if (again) again.focus({ preventScroll: true });
+    };
+    paint.reset = () => (last = null);
+    return paint;
+  }
+
   function h(tag, attrs, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs || {})) {
@@ -289,7 +312,12 @@
       maxZoom: 19,
       attribution: OSM_ATTRIBUTION,
     }).addTo(map);
-    ctx.onLeave(() => map.remove());
+    // Removing a map while a zoom is animating makes Leaflet throw from the timer that ends the zoom
+    // (250 ms). The view is detached right after this runs, so remove the map after that timer has run.
+    ctx.onLeave(() => {
+      map.stop();
+      setTimeout(() => map.remove(), 500);
+    });
     return map;
   }
 
@@ -512,6 +540,14 @@
         return;
       }
       const items = res.items || [];
+      // Only a list narrowed by the customer's home location may say that nobody delivers there.
+      const nearbyOnly = res.filtered_by_distance === true;
+      items.forEach((r) => restNames.set(r.id, r.name));
+      const restDetails = (r) =>
+        [
+          r.distance_km != null ? Number(r.distance_km).toFixed(1) + ' km' : null,
+          r.default_prep_minutes != null ? 'About ' + r.default_prep_minutes + ' min to prepare' : null,
+        ].filter(Boolean).join(' · ');
       fill(restList,
         ...(items.length
           ? items.map((r) => {
@@ -519,13 +555,15 @@
                 'button',
                 { type: 'button', class: 'rest-card', 'aria-pressed': 'false', onclick: () => loadMenu(r.id).catch(() => {}) },
                 h('span', { class: 'rest-icon' }, icon('store')),
-                h('span', { class: 'rest-text' }, h('strong', {}, r.name), h('span', { class: 'muted' }, r.default_prep_minutes != null ? 'About ' + r.default_prep_minutes + ' min to prepare' : '')),
+                h('span', { class: 'rest-text' }, h('strong', {}, r.name), h('span', { class: 'muted' }, restDetails(r))),
                 h('span', { class: 'rest-go' }, 'Menu ›'),
               );
               card.dataset.id = r.id;
               return card;
             })
-          : [empty('store', 'No restaurants yet', 'Restaurants will be listed here once they are added.')]),
+          : [nearbyOnly
+            ? empty('store', 'No restaurants deliver to your location yet', 'Only restaurants within the delivery radius of your saved location are listed. Check back later.')
+            : empty('store', 'No restaurants yet')]),
       );
       if (restaurantId) markSelected(restaurantId);
     }
@@ -544,19 +582,55 @@
       h('summary', {}, 'Other restaurant (type an id)'),
       h('div', { class: 'row' }, customId, h('button', { type: 'button', onclick: () => loadMenu(customId.value.trim()).catch(() => {}) }, 'Show menu')),
     );
-    const menuBox = h('div', {}, empty('dish', 'Pick a restaurant', 'Tap a restaurant above to see its menu.'));
+    // The list and the menu take turns: picking a restaurant shows only its menu, "All restaurants" goes back.
+    const picker = h('div', { class: 'rest-picker' }, restList, customBox);
+    const menuTitle = h('h3', { class: 'menu-title', tabindex: '-1' }, '');
+    const backBtn = h('button', { type: 'button', class: 'sm', onclick: () => showList() }, '‹ All restaurants');
+    const menuBox = h('div', {});
+    const menuPane = h('div', { class: 'menu-pane' }, h('div', { class: 'menu-head' }, backBtn, menuTitle), menuBox);
+    menuPane.hidden = true;
+    const restNames = new Map(); // restaurant id -> name, for the menu heading
     const ordersBox = h('div', {}, skeleton());
+    const paintOrders = painter(ordersBox);
     const cart = new Map(); // item id -> { item, qty }
     let restaurantId = null;
     let idempotencyKey = null; // kept until the order succeeds, so a retry replays instead of duplicating
+    let menuRequest = 0; // only the latest menu request may render
+
+    function showList() {
+      menuRequest++; // any menu still loading is now stale
+      restaurantId = null;
+      cart.clear();
+      idempotencyKey = null;
+      markSelected(null);
+      menuPane.hidden = true;
+      picker.hidden = false;
+      const first = restList.querySelector('.rest-card');
+      if (first) first.focus();
+    }
 
     async function loadMenu(id) {
       if (!id) return toast('Pick or type a restaurant id first.', true);
+      const req = ++menuRequest;
       restaurantId = id;
       markSelected(id);
       cart.clear();
       idempotencyKey = null;
-      const res = await api('GET', '/api/restaurants/' + encodeURIComponent(restaurantId) + '/menu');
+      menuTitle.textContent = restNames.get(id) || 'Menu';
+      fill(menuBox, skeleton());
+      picker.hidden = true;
+      menuPane.hidden = false;
+      menuPane.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      menuTitle.focus({ preventScroll: true });
+      let res;
+      try {
+        res = await api('GET', '/api/restaurants/' + encodeURIComponent(id) + '/menu');
+      } catch (e) {
+        if (req !== menuRequest) return; // the user already moved on; stay quiet
+        showList();
+        throw e;
+      }
+      if (req !== menuRequest) return; // a newer pick or "All restaurants" won
       renderMenu(res.items || []);
     }
 
@@ -576,6 +650,7 @@
           'aria-label': 'Quantity of ' + item.name,
           oninput: () => {
             const n = Math.max(0, Math.min(99, parseInt(qty.value, 10) || 0));
+            if (qty.value !== '' && String(n) !== qty.value) qty.value = n; // show the clamped amount
             if (n === 0) cart.delete(item.id);
             else cart.set(item.id, { item, qty: n });
             idempotencyKey = null; // the cart changed, so this is a different order
@@ -629,55 +704,60 @@
 
     async function loadOrders() {
       const page = await api('GET', '/api/orders?size=20', { quiet: true });
-      const rows = (page.items || []).map((o) =>
+      const items = page.items || [];
+      paintOrders([payOff, items], () => (items.length ? h('div', { class: 'order-list' }, items.map(orderRow)) : empty('receipt', 'No orders yet', 'Your orders will show up here.')));
+    }
+
+    function orderRow(o) {
+      return h(
+        'div',
+        { class: 'order-row' },
+        h('div', { class: 'top' }, h('a', { href: '#/customer/order/' + o.id, 'data-key': 'open:' + o.id }, 'Order ' + short(o.id)), h('span', { class: 'row' }, badge(o.status), badge(o.payment_status || ''))),
+        h('div', { class: 'items' }, (o.items || []).map((i) => i.quantity + ' x ' + i.name).join(', ')),
         h(
           'div',
-          { class: 'order-row' },
-          h('div', { class: 'top' }, h('a', { href: '#/customer/order/' + o.id }, 'Order ' + short(o.id)), h('span', { class: 'row' }, badge(o.status), badge(o.payment_status || ''))),
-          h('div', { class: 'items' }, (o.items || []).map((i) => i.quantity + ' x ' + i.name).join(', ')),
+          { class: 'top' },
+          h('strong', {}, money(o.total)),
           h(
-            'div',
-            { class: 'top' },
-            h('strong', {}, money(o.total)),
-            h(
-              'span',
-              { class: 'row' },
-              h('a', { href: '#/customer/order/' + o.id }, 'Track'),
-              canPay(o)
-                ? h(
-                    'button',
-                    {
-                      class: 'primary sm',
-                      type: 'button',
-                      onclick: async (ev) => {
-                        ev.currentTarget.disabled = true;
-                        await payNow(o.id);
-                        loadOrders().catch(() => {});
-                      },
+            'span',
+            { class: 'row' },
+            h('a', { href: '#/customer/order/' + o.id, 'data-key': 'track:' + o.id }, 'Track'),
+            canPay(o)
+              ? h(
+                  'button',
+                  {
+                    class: 'primary sm',
+                    type: 'button',
+                    'data-key': 'pay:' + o.id,
+                    onclick: async (ev) => {
+                      ev.currentTarget.disabled = true;
+                      await payNow(o.id);
+                      paintOrders.reset();
+                      loadOrders().catch(() => {});
                     },
-                    'Pay now',
-                  )
-                : null,
-              o.status === 'PLACED'
-                ? h(
-                    'button',
-                    {
-                      class: 'danger sm',
-                      type: 'button',
-                      onclick: async () => {
-                        await setStatus(o.id, 'CANCELLED', { reason: 'Cancelled by the customer' });
-                        toast('Order cancelled.');
-                        loadOrders().catch(() => {});
-                      },
+                  },
+                  'Pay now',
+                )
+              : null,
+            o.status === 'PLACED'
+              ? h(
+                  'button',
+                  {
+                    class: 'danger sm',
+                    type: 'button',
+                    'data-key': 'cancel:' + o.id,
+                    onclick: async () => {
+                      await setStatus(o.id, 'CANCELLED', { reason: 'Cancelled by the customer' });
+                      toast('Order cancelled.');
+                      loadOrders().catch(() => {});
                     },
-                    'Cancel',
-                  )
-                : null,
-            ),
+                  },
+                  'Cancel',
+                )
+              : null,
           ),
         ),
       );
-      fill(ordersBox, rows.length ? h('div', { class: 'order-list' }, rows) : empty('receipt', 'No orders yet', 'Your orders will show up here.'));
     }
 
     view.append(
@@ -689,9 +769,8 @@
           'div',
           { class: 'card' },
           h('h2', {}, icon('store'), 'Order food'),
-          restList,
-          customBox,
-          menuBox,
+          picker,
+          menuPane,
         ),
         h('div', { class: 'card' }, h('h2', {}, icon('receipt'), 'My orders'), ordersBox),
       ),
@@ -726,6 +805,8 @@
     let order = null;
     let map = null;
     let riderDot = null;
+    const paintSummary = painter(summary);
+    const FINISHED = { DELIVERED: 'Delivered', CANCELLED: 'Cancelled' }; // no ETA on these
 
     view.append(
       h('p', {}, h('a', { href: '#/customer' }, '< back to orders')),
@@ -739,6 +820,12 @@
     );
 
     function renderOrder() {
+      if (FINISHED[order.status]) etaText.textContent = FINISHED[order.status];
+      paintSummary([payOff, order], buildSummary);
+      renderTimeline();
+    }
+
+    function buildSummary() {
       const cancel =
         order.status === 'PLACED'
           ? h(
@@ -746,6 +833,7 @@
               {
                 class: 'danger',
                 type: 'button',
+                'data-key': 'cancel',
                 onclick: async () => {
                   await setStatus(order.id, 'CANCELLED', { reason: 'Cancelled by the customer' });
                   await refresh();
@@ -765,9 +853,11 @@
                 {
                   class: 'primary',
                   type: 'button',
+                  'data-key': 'pay',
                   onclick: async (ev) => {
                     ev.currentTarget.disabled = true;
                     const ok = await payNow(order.id);
+                    paintSummary.reset();
                     if (!ok) renderOrder();
                     else await refresh();
                   },
@@ -778,13 +868,16 @@
             )
           : h('p', { class: 'muted' }, 'Awaiting payment. Payment is an admin step: log in as admin and pay order ', h('code', {}, order.id), ' (mock payment).');
       }
-      fill(summary,
+      return [
         h('h2', {}, 'Order ', short(order.id), ' ', badge(order.status), ' ', badge(order.payment_status || '')),
         h('ul', { class: 'item-list' }, (order.items || []).map((i) => h('li', {}, h('b', {}, i.quantity + ' x'), i.name))),
         h('p', {}, h('strong', {}, 'Total ' + money(order.total) + ' ' + (order.currency || ''))),
         payNote,
         cancel,
-      );
+      ];
+    }
+
+    function renderTimeline() {
       const currentIdx = order.cancelled_at ? -1 : TIMELINE.findIndex(([, key]) => !order[key]);
       fill(timeline,
         ...TIMELINE.map(([label, key, ic], i) => {
@@ -809,9 +902,12 @@
       );
     }
 
+    let refreshSeq = 0; // a slow, older refresh must not overwrite a newer answer
     async function refresh() {
-      order = await api('GET', '/api/orders/' + orderId, { quiet: true });
-      if (!ctx.alive) return;
+      const seq = ++refreshSeq;
+      const fresh = await api('GET', '/api/orders/' + orderId, { quiet: true });
+      if (!ctx.alive || seq !== refreshSeq) return;
+      order = fresh;
       renderOrder();
     }
 
@@ -840,6 +936,7 @@
     }
 
     function showEta(seconds, at) {
+      if (order && FINISHED[order.status]) return;
       etaText.textContent =
         seconds == null ? 'ETA: not known yet' : 'ETA: about ' + Math.max(1, Math.round(seconds / 60)) + ' min' + (at ? ' (' + fmtTime(at) + ')' : '');
     }
@@ -868,6 +965,7 @@
     listen('end', (d) => {
       conn.textContent = 'ended (' + d.status + ')';
       es.close();
+      if (FINISHED[d.status]) etaText.textContent = FINISHED[d.status];
       refresh().catch(() => {});
     });
 
@@ -892,38 +990,50 @@
 
   // ---- restaurant ------------------------------------------------------------------------------
   function restaurantView(ctx) {
+    const tabOrders = h('button', { type: 'button', role: 'tab', id: 'tab-rest-orders', 'aria-controls': 'rest-orders-panel' }, 'Orders');
+    const tabMenu = h('button', { type: 'button', role: 'tab', id: 'tab-rest-menu', 'aria-controls': 'rest-menu-panel' }, 'My menu');
     const box = h('div', {}, skeleton());
-    const prep = new Map(); // order id -> prep minutes typed by the user (survives re-render)
+    const prep = new Map(); // order id -> prep minutes input, reused so typed text and caret survive
+    const paint = painter(box);
 
     async function load() {
       const page = await api('GET', '/api/orders?size=50', { quiet: true });
-      const rows = (page.items || []).map((o) => {
-        const actions = [];
-        if (o.status === 'PLACED') {
-          if (o.payment_status === 'PAID') {
-            const minutes = h('input', { type: 'number', min: 0, max: 240, placeholder: 'prep min', 'aria-label': 'Prep minutes', value: prep.get(o.id) || '', oninput: () => prep.set(o.id, minutes.value) });
-            actions.push(
-              minutes,
-              h('button', { class: 'primary', type: 'button', onclick: () => act(o.id, 'ACCEPTED', minutes.value === '' ? {} : { prep_minutes: Number(minutes.value) }) }, 'Accept'),
-            );
-          } else {
-            actions.push(h('span', { class: 'muted' }, 'awaiting payment'));
-          }
+      const items = page.items || [];
+      const active = items.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED').length;
+      tabOrders.textContent = 'Orders' + (active ? ' (' + active + ' active)' : '');
+      paint(items, () => (items.length ? h('div', { class: 'order-list' }, items.map(orderRow)) : empty('inbox', 'No orders yet', 'New orders appear here as customers place and pay them.')));
+    }
+
+    function prepInput(id) {
+      if (!prep.has(id)) prep.set(id, h('input', { type: 'number', min: 0, max: 240, placeholder: 'prep min', 'aria-label': 'Prep minutes' }));
+      return prep.get(id);
+    }
+
+    function orderRow(o) {
+      const actions = [];
+      if (o.status === 'PLACED') {
+        if (o.payment_status === 'PAID') {
+          const minutes = prepInput(o.id);
+          actions.push(
+            minutes,
+            h('button', { class: 'primary', type: 'button', 'data-key': 'accept:' + o.id, onclick: () => act(o.id, 'ACCEPTED', minutes.value === '' ? {} : { prep_minutes: Number(minutes.value) }) }, 'Accept'),
+          );
+        } else {
+          actions.push(h('span', { class: 'muted' }, 'awaiting payment'));
         }
-        if (o.status === 'ACCEPTED') actions.push(h('button', { class: 'primary', type: 'button', onclick: () => act(o.id, 'READY') }, 'Ready'));
-        if (o.status === 'PLACED' || o.status === 'ACCEPTED') {
-          actions.push(h('button', { class: 'danger', type: 'button', onclick: () => act(o.id, 'CANCELLED', { reason: 'Cancelled by the restaurant' }) }, 'Cancel'));
-        }
-        return h(
-          'div',
-          { class: 'order-row' },
-          h('div', { class: 'top' }, h('strong', {}, 'Order ' + short(o.id)), h('span', { class: 'row' }, badge(o.status), badge(o.payment_status || ''))),
-          h('div', { class: 'items' }, (o.items || []).map((i) => i.quantity + ' x ' + i.name).join(', ')),
-          h('div', { class: 'small muted' }, 'Total ' + money(o.total) + (o.rider_id ? ' | rider ' + short(o.rider_id) : '')),
-          actions.length ? h('div', { class: 'row' }, actions) : null,
-        );
-      });
-      fill(box, rows.length ? h('div', { class: 'order-list' }, rows) : empty('inbox', 'No orders yet', 'New orders appear here as customers place and pay them.'));
+      }
+      if (o.status === 'ACCEPTED') actions.push(h('button', { class: 'primary', type: 'button', 'data-key': 'ready:' + o.id, onclick: () => act(o.id, 'READY') }, 'Ready'));
+      if (o.status === 'PLACED' || o.status === 'ACCEPTED') {
+        actions.push(h('button', { class: 'danger', type: 'button', 'data-key': 'cancel:' + o.id, onclick: () => act(o.id, 'CANCELLED', { reason: 'Cancelled by the restaurant' }) }, 'Cancel'));
+      }
+      return h(
+        'div',
+        { class: 'order-row' },
+        h('div', { class: 'top' }, h('strong', {}, 'Order ' + short(o.id)), h('span', { class: 'row' }, badge(o.status), badge(o.payment_status || ''))),
+        h('div', { class: 'items' }, (o.items || []).map((i) => i.quantity + ' x ' + i.name).join(', ')),
+        h('div', { class: 'small muted' }, 'Total ' + money(o.total) + (o.rider_id ? ' | rider ' + short(o.rider_id) : '')),
+        actions.length ? h('div', { class: 'row' }, actions) : null,
+      );
     }
 
     async function act(id, to, extra) {
@@ -932,15 +1042,42 @@
       await load();
     }
 
+    // Orders and menu take turns behind two tabs, so a long order list never buries the menu.
+    const ordersPanel = h('div', { role: 'tabpanel', id: 'rest-orders-panel', 'aria-labelledby': 'tab-rest-orders' },
+      h('div', { class: 'card' }, h('h2', {}, icon('chef'), 'Orders of my restaurant'), h('p', { class: 'muted' }, 'Refreshes every 3 s. Accept needs a paid order.'), box));
+    const menuPanel = h('div', { role: 'tabpanel', id: 'rest-menu-panel', 'aria-labelledby': 'tab-rest-menu' },
+      myMenuCard((n) => (tabMenu.textContent = 'My menu (' + n + ')')));
+    const selectTab = (which) => {
+      const orders = which !== 'menu';
+      tabOrders.setAttribute('aria-selected', String(orders));
+      tabMenu.setAttribute('aria-selected', String(!orders));
+      tabOrders.tabIndex = orders ? 0 : -1;
+      tabMenu.tabIndex = orders ? -1 : 0;
+      ordersPanel.hidden = !orders;
+      menuPanel.hidden = orders;
+      sessionStorage.setItem('tl_rest_tab', orders ? 'orders' : 'menu');
+    };
+    const onTabKey = (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      const next = ev.currentTarget === tabOrders ? tabMenu : tabOrders;
+      selectTab(next === tabMenu ? 'menu' : 'orders');
+      next.focus();
+    };
+    tabOrders.addEventListener('click', () => selectTab('orders'));
+    tabMenu.addEventListener('click', () => selectTab('menu'));
+    tabOrders.addEventListener('keydown', onTabKey);
+    tabMenu.addEventListener('keydown', onTabKey);
     view.append(
-      h('div', { class: 'card' }, h('h2', {}, icon('chef'), 'Orders of my restaurant'), h('p', { class: 'muted' }, 'Refreshes every 3 s. Accept needs a paid order.'), box),
-      myMenuCard(),
+      h('div', { class: 'tabs rest-tabs', role: 'tablist', 'aria-label': 'Restaurant sections' }, tabOrders, tabMenu),
+      ordersPanel,
+      menuPanel,
     );
+    selectTab(sessionStorage.getItem('tl_rest_tab') || 'orders');
     ctx.poll(load, 3000);
   }
 
   /** "My menu" card: list with inline edit, hide/show and an add form. Loaded once and after each change. */
-  function myMenuCard() {
+  function myMenuCard(onCount) {
     const base = '/api/restaurants/' + encodeURIComponent(auth.actorId) + '/menu/items';
     const listBox = h('div', {}, skeleton());
     let editing = null; // id of the item being edited
@@ -949,6 +1086,7 @@
     async function load() {
       const res = await api('GET', base);
       items = res.items || [];
+      if (onCount) onCount(items.length);
       render();
     }
 
@@ -991,7 +1129,7 @@
     }
 
     function render() {
-      fill(listBox, items.length ? h('div', { class: 'menu' }, items.map(itemRow)) : empty('dish', 'No menu items yet', 'Add your first item below.'));
+      fill(listBox, items.length ? h('div', { class: 'menu' }, items.map(itemRow)) : empty('dish', 'No menu items yet', 'Use "+ Add menu item" to add your first dish.'));
     }
 
     const newName = h('input', { id: 'new-item-name', maxLength: 80, required: true });
@@ -1009,6 +1147,7 @@
             toast('Item added.');
             newName.value = '';
             newPrice.value = '';
+            addDialog.close();
             await load();
           } catch {
             /* reported by api() */
@@ -1022,8 +1161,27 @@
       addBtn,
     );
 
+    // Adding opens a modal from the card header, so the action is visible without scrolling past the list.
+    const addDialog = h(
+      'dialog',
+      { class: 'modal', 'aria-labelledby': 'new-item-title' },
+      h('div', { class: 'modal-head' },
+        h('h2', { id: 'new-item-title' }, icon('dish'), 'Add menu item'),
+        h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: () => addDialog.close() }, icon('x'))),
+      h('p', { class: 'muted' }, 'New items are visible to customers right away.'),
+      addForm,
+    );
+    const openAdd = h('button', {
+      class: 'primary sm', type: 'button', 'aria-haspopup': 'dialog',
+      onclick: () => { addDialog.showModal(); newName.focus(); },
+    }, '+ Add menu item');
+
     load().catch(() => {});
-    return h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, icon('dish'), 'My menu'), h('p', { class: 'muted' }, 'Hidden items are not shown to customers.'), listBox, h('h3', { style: 'margin-top:16px' }, 'Add item'), addForm);
+    return h('div', { class: 'card', style: 'margin-top:16px' },
+      h('div', { class: 'card-head' }, h('h2', {}, icon('dish'), 'My menu'), openAdd),
+      h('p', { class: 'muted' }, 'Hidden items are not shown to customers.'),
+      listBox,
+      addDialog);
   }
 
   // ---- rider -----------------------------------------------------------------------------------
@@ -1047,6 +1205,8 @@
     const stopBtn = h('button', { type: 'button', hidden: true }, 'Stop driving');
     const offersBox = h('div', {}, skeleton());
     const ordersBox = h('div');
+    const paintOffers = painter(offersBox);
+    const paintMine = painter(ordersBox);
     const mapEl = h('div', { class: 'map' });
     let offers = [];
     let countdowns = [];
@@ -1099,6 +1259,7 @@
       onlineBtn.setAttribute('aria-pressed', String(on));
       clearInterval(pingTimer);
       pingTimer = null;
+      if (!on && drive) stopDrive('Stopped: you went offline.'); // BUG-017: an offline rider must stop pinging
       if (on) {
         ping().catch(() => {});
         pingTimer = setInterval(() => ping(true).catch(() => {}), PING_EVERY_MS);
@@ -1122,7 +1283,7 @@
         step++;
         const t = step / DRIVE_STEPS;
         setPos(from.lat + (target.lat - from.lat) * t, from.lng + (target.lng - from.lng) * t);
-        ping(true).catch(() => {});
+        if (rs.online) ping(true).catch(() => {}); // offline riders move on the map but send nothing
         driveText.textContent = 'Driving ' + label + ': step ' + step + '/' + DRIVE_STEPS;
         if (step >= DRIVE_STEPS) stopDrive('Arrived ' + label + '.');
       }, DRIVE_STEP_MS);
@@ -1139,18 +1300,18 @@
     async function loadOffers() {
       const res = await api('GET', '/api/riders/' + auth.actorId + '/offers', { quiet: true });
       offers = res.offers || [];
-      countdowns = [];
-      fill(offersBox,
-        ...(offers.length
+      paintOffers(offers, () => {
+        countdowns = [];
+        return offers.length
           ? offers.map((o) => {
               const left = h('strong');
-              const accept = h('button', { class: 'primary', type: 'button', onclick: () => answer(o, 'accept') }, 'Accept');
-              const decline = h('button', { type: 'button', onclick: () => answer(o, 'decline') }, 'Decline');
+              const accept = h('button', { class: 'primary', type: 'button', 'data-key': 'accept:' + o.offer_id, onclick: () => answer(o, 'accept') }, 'Accept');
+              const decline = h('button', { type: 'button', 'data-key': 'decline:' + o.offer_id, onclick: () => answer(o, 'decline') }, 'Decline');
               countdowns.push({ left, accept, expires: Date.parse(o.expires_at) });
               return h('div', { class: 'card offer' }, h('strong', {}, 'Order ', short(o.order_id)), h('p', { class: 'muted' }, o.distance_m == null ? '?' : Math.round(o.distance_m), ' m to pickup. Expires in ', left, ' s'), h('div', { class: 'row', style: 'margin-top:8px' }, accept, decline));
             })
-          : [empty('bell', 'No offers right now', 'Stay online and new delivery offers will pop up here.')]),
-      );
+          : [empty('bell', 'No offers right now', 'Stay online and new delivery offers will pop up here.')];
+      });
       tick();
     }
     function tick() {
@@ -1185,8 +1346,8 @@
 
     // -- my orders: each remembered order is read by id every 3 s
     function renderOrders() {
-      fill(ordersBox,
-        ...(rs.orders.length
+      paintMine(rs.orders, () =>
+        rs.orders.length
           ? rs.orders.map((o) => {
               const p = o.pickup;
               const d = o.drop;
@@ -1195,14 +1356,14 @@
                 { class: 'card flat' },
                 h('div', {}, h('strong', {}, 'Order ', short(o.id)), ' ', badge(o.status || '')),
                 h('div', { class: 'row', style: 'margin-top:8px' },
-                  h('button', { type: 'button', onclick: () => driveTo(p, 'to pickup') }, 'Drive to pickup'),
-                  h('button', { class: 'primary', type: 'button', disabled: o.status !== 'READY', onclick: () => move(o, 'PICKED_UP') }, 'Picked up'),
-                  h('button', { type: 'button', onclick: () => driveTo(d, 'to customer') }, 'Drive to customer'),
-                  h('button', { class: 'primary', type: 'button', disabled: o.status !== 'PICKED_UP', onclick: () => move(o, 'DELIVERED') }, 'Delivered'),
+                  h('button', { type: 'button', 'data-key': 'topickup:' + o.id, onclick: () => driveTo(p, 'to pickup') }, 'Drive to pickup'),
+                  h('button', { class: 'primary', type: 'button', disabled: o.status !== 'READY', 'data-key': 'picked:' + o.id, onclick: () => move(o, 'PICKED_UP') }, 'Picked up'),
+                  h('button', { type: 'button', 'data-key': 'todrop:' + o.id, onclick: () => driveTo(d, 'to customer') }, 'Drive to customer'),
+                  h('button', { class: 'primary', type: 'button', disabled: o.status !== 'PICKED_UP', 'data-key': 'delivered:' + o.id, onclick: () => move(o, 'DELIVERED') }, 'Delivered'),
                 ),
               );
             })
-          : [empty('bag', 'No active order', 'Accept an offer to get one.')]),
+          : [empty('bag', 'No active order', 'Accept an offer to get one.')],
       );
       if (!map) return;
       const wanted = new Set();
@@ -1254,6 +1415,7 @@
     const delaysBox = h('div', {}, skeleton());
     const ordersBox = h('div', {}, skeleton());
     const payId = h('input', { class: 'wide', placeholder: 'order id (UUID)', 'aria-label': 'Order id' });
+    const paintOrders = painter(ordersBox);
 
     async function pay(id) {
       const res = await api('POST', '/api/admin/mock-payments/' + encodeURIComponent(id));
@@ -1306,7 +1468,8 @@
 
     async function loadOrders() {
       const page = await api('GET', '/api/orders?size=20', { quiet: true });
-      const rows = (page.items || []).map((o) => [
+      const items = page.items || [];
+      const orderCells = (o) => [
         h('code', { class: 'pick', title: 'click to copy into the payment box', onclick: () => (payId.value = o.id) }, o.id),
         badge(o.status),
         badge(o.payment_status || ''),
@@ -1314,11 +1477,63 @@
         h(
           'span',
           { class: 'row' },
-          o.payment_status !== 'PAID' && o.status === 'PLACED' ? h('button', { class: 'primary sm', type: 'button', onclick: () => pay(o.id).catch(() => {}) }, 'Mock pay') : null,
-          o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? h('button', { class: 'danger sm', type: 'button', onclick: () => cancel(o.id).catch(() => {}) }, 'Cancel') : null,
+          o.payment_status !== 'PAID' && o.status === 'PLACED' ? h('button', { class: 'primary sm', type: 'button', 'data-key': 'pay:' + o.id, onclick: () => pay(o.id).catch(() => {}) }, 'Mock pay') : null,
+          o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? h('button', { class: 'danger sm', type: 'button', 'data-key': 'cancel:' + o.id, onclick: () => cancel(o.id).catch(() => {}) }, 'Cancel') : null,
         ),
-      ]);
-      fill(ordersBox, rows.length ? table(['Order id', 'Status', 'Payment', 'Total', 'Actions'], rows) : empty('receipt', 'No orders', 'Orders will be listed here.'));
+      ];
+      paintOrders(items, () => (items.length ? table(['Order id', 'Status', 'Payment', 'Total', 'Actions'], items.map(orderCells)) : empty('receipt', 'No orders', 'Orders will be listed here.')));
+    }
+
+    // -- delivery radius (static and loaded once, so the 3 s refresh never wipes what is typed)
+    const radiusInput = h('input', { id: 'dr-km', type: 'number', min: 1, max: 100, step: 'any' });
+    const radiusNow = h('span', { class: 'muted', 'aria-live': 'polite' }, 'Loading…');
+    const radiusSave = h('button', { class: 'primary', type: 'button', onclick: () => saveRadius().catch(() => {}) }, 'Save');
+    const showRadius = (km) => (radiusNow.textContent = 'Current: ' + km + ' km');
+
+    async function loadRadius() {
+      const s = await api('GET', '/api/admin/settings/delivery');
+      showRadius(s.max_delivery_km);
+      if (radiusInput.value === '') radiusInput.value = s.max_delivery_km;
+    }
+
+    async function saveRadius() {
+      const km = optNum(radiusInput);
+      if (km === undefined) return toast('Enter a delivery radius from 1 to 100 km.', true);
+      radiusSave.disabled = true;
+      try {
+        const s = await api('PUT', '/api/admin/settings/delivery', { body: { max_delivery_km: km } });
+        showRadius(s.max_delivery_km);
+        toast('Delivery radius set to ' + s.max_delivery_km + ' km.');
+      } finally {
+        radiusSave.disabled = false;
+      }
+    }
+
+    // -- rider search radius steps (static and loaded once, like the delivery radius)
+    const stepsInput = h('input', { id: 'rs-km', type: 'text', autocomplete: 'off', placeholder: '2, 4, 6', 'aria-describedby': 'rs-help' });
+    const stepsNow = h('span', { class: 'muted', 'aria-live': 'polite' }, 'Loading…');
+    const stepsSave = h('button', { class: 'primary', type: 'button', onclick: () => saveSteps().catch(() => {}) }, 'Save');
+    const showSteps = (steps) => (stepsNow.textContent = 'Current: ' + steps.join(', ') + ' km');
+
+    async function loadSteps() {
+      const s = await api('GET', '/api/admin/settings/dispatch');
+      showSteps(s.radius_steps_km);
+      if (stepsInput.value === '') stepsInput.value = s.radius_steps_km.join(', ');
+    }
+
+    async function saveSteps() {
+      const parts = stepsInput.value.split(',').map((x) => x.trim());
+      const steps = parts.map(Number);
+      if (parts.some((x) => x === '') || !steps.every(Number.isFinite)) return toast('Enter radius steps in km separated by commas, for example 2, 4, 6.', true);
+      stepsSave.disabled = true;
+      try {
+        const s = await api('PUT', '/api/admin/settings/dispatch', { body: { radius_steps_km: steps } });
+        showSteps(s.radius_steps_km);
+        stepsInput.value = s.radius_steps_km.join(', ');
+        toast('Rider search radius set to ' + s.radius_steps_km.join(', ') + ' km.');
+      } finally {
+        stepsSave.disabled = false;
+      }
     }
 
     // -- add restaurant form (static, so the 3 s refresh never wipes what is typed)
@@ -1386,8 +1601,35 @@
       resultBox,
     );
 
+    // The form lives in a modal dialog opened from the page header, so the main admin action is visible at once.
+    const restDialog = h(
+      'dialog',
+      { class: 'modal', 'aria-labelledby': 'ar-title' },
+      h('div', { class: 'modal-head' },
+        h('h2', { id: 'ar-title' }, icon('store'), 'Add restaurant'),
+        h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: () => restDialog.close() }, icon('x'))),
+      h('p', { class: 'muted' }, 'Creates the restaurant login and, optionally, its first menu items.'),
+      restForm,
+    );
+    restDialog.addEventListener('close', () => resultBox.replaceChildren());
+    const openAddRest = h('button', {
+      class: 'primary', type: 'button', 'aria-haspopup': 'dialog',
+      onclick: () => { restDialog.showModal(); f.name.focus(); },
+    }, '+ Add restaurant');
+
     view.append(
-      h('div', { class: 'page-head' }, h('h1', {}, 'Operations'), h('p', {}, 'Dispatch health, surge, delays and payments. Refreshes every 3 s.')),
+      h('div', { class: 'page-head with-action' },
+        h('div', {}, h('h1', {}, 'Operations'), h('p', {}, 'Dispatch health, surge, delays and payments. Refreshes every 3 s.')),
+        openAddRest),
+      restDialog,
+      h('div', { class: 'card', style: 'margin-bottom:16px' },
+        h('h2', {}, icon('home'), 'Delivery radius'),
+        h('p', { class: 'muted' }, 'Customers see and can order from restaurants within this straight-line distance.'),
+        h('div', { class: 'row' }, h('label', { for: 'dr-km' }, 'Radius (km)'), radiusInput, radiusSave, radiusNow)),
+      h('div', { class: 'card', style: 'margin-bottom:16px' },
+        h('h2', {}, icon('bike'), 'Rider search radius'),
+        h('p', { class: 'muted', id: 'rs-help' }, 'Riders are searched within each distance in turn until one can be offered the order. 1 to 5 ascending values from 0.5 to 20 km.'),
+        h('div', { class: 'row' }, h('label', { for: 'rs-km' }, 'Rider search radius (km)'), stepsInput, stepsSave, stepsNow)),
       h('div', { class: 'grid2' }, h('div', { class: 'card' }, h('h2', {}, icon('shield'), 'Dispatch stats'), statsBox), h('div', { class: 'card' }, h('h2', {}, icon('chart'), 'Surge cells'), surgeBox)),
       h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, icon('clock'), 'Delays'), delaysBox),
       h(
@@ -1397,8 +1639,13 @@
         h('div', { class: 'row' }, payId, h('button', { class: 'primary', type: 'button', onclick: () => pay(payId.value.trim()).catch(() => {}) }, 'Mock pay'), h('button', { class: 'danger', type: 'button', onclick: () => cancel(payId.value.trim()).catch(() => {}) }, 'Cancel order')),
         ordersBox,
       ),
-      h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, icon('store'), 'Add restaurant'), h('p', { class: 'muted' }, 'Creates the restaurant login and, optionally, its first menu items.'), restForm),
     );
+    loadSteps().catch(() => {
+      stepsNow.textContent = 'Could not load the current steps.';
+    });
+    loadRadius().catch(() => {
+      radiusNow.textContent = 'Could not load the current radius.';
+    });
     ctx.poll(async () => {
       await Promise.allSettled([loadStats(), loadSurge(), loadDelays(), loadOrders()]);
     }, 3000);

@@ -69,6 +69,8 @@ class DemoDataSeeder implements ApplicationRunner {
         UUID c2 = user("customer2@tomato.test", Role.CUSTOMER, "Demo Customer Two", hash);
         customer(c1, 12.9352, 77.6245);
         customer(c2, 12.9784, 77.6408);
+        UUID c3 = user("customer3@tomato.test", Role.CUSTOMER, "Demo Customer Three", hash);
+        customer(c3, 12.9611, 77.5800);
 
         UUID r1 = user("restaurant1@tomato.test", Role.RESTAURANT, "Demo Biryani House", hash);
         UUID r2 = user("restaurant2@tomato.test", Role.RESTAURANT, "Demo Pizza Corner", hash);
@@ -80,6 +82,11 @@ class DemoDataSeeder implements ApplicationRunner {
         menu(r2, "Margherita Pizza", "299.00");
         menu(r2, "Garlic Bread", "129.00");
         menu(r2, "Cold Coffee", "99.00");
+        UUID r3 = user("restaurant3@tomato.test", Role.RESTAURANT, "Demo Dosa Point", hash);
+        restaurant(r3, "Demo Dosa Point", 12.9650, 77.6000);
+        menu(r3, "Masala Dosa", "119.00");
+        menu(r3, "Idli Vada", "89.00");
+        menu(r3, "Filter Coffee", "49.00");
 
         for (int i = 1; i <= 3; i++) {
             UUID rider = user("rider" + i + "@tomato.test", Role.RIDER, "Demo Rider " + i, hash);

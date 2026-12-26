@@ -83,11 +83,13 @@ All settings are environment variables. `.env.example` lists them with placehold
 | `DISPATCH_WORKERS` | `4` | Dispatch worker threads |
 | `DISPATCH_OFFER_TIMEOUT_SECONDS` | `30` | How long a rider has to accept an offer |
 | `RIDER_OFFLINE_AFTER_SECONDS` | `60` | A rider silent for this long is offline |
-| `DISPATCH_RADIUS_STEPS_M`, `DISPATCH_IDLE_SLEEP_MS`, `DISPATCH_CANDIDATE_LIMIT` | `2000,4000,6000` / `250` / `50` | Not in `.env.example`; search radii, idle poll sleep, candidates considered |
+| `DISPATCH_RADIUS_STEPS_M` | `2000,4000,6000` | Default rider search radii in metres (1-5 strictly ascending, 500-20000; anything else stops startup). A value saved through `PUT /api/admin/settings/dispatch` overrides it |
+| `DISPATCH_IDLE_SLEEP_MS`, `DISPATCH_CANDIDATE_LIMIT` | `250` / `50` | Not in `.env.example`; idle poll sleep, candidates considered |
 | `SURGE_ENABLED`, `SURGE_INTERVAL_MS` | `true`, `5000` | Surge-aware assignment and its recompute interval |
 | `BATCHING_ENABLED` | `true` | Offer a second order to a rider who is already carrying one, when it is on the route |
 | `RATE_LIMIT_ENABLED` | `true` | Redis token-bucket rate limiting |
 | `ETA_SPEED_KMH` | `20` | Assumed city speed for the ETA |
+| `DELIVERY_MAX_KM` | `10` | Delivery radius in km (1-100, straight line from the restaurant). Customers only see restaurants within it and orders beyond it are refused. A value saved through `PUT /api/admin/settings/delivery` overrides it |
 | `DEFAULT_ITEM_PRICE` | `199.00` | Price used for an order item that is not on the menu and carries no price |
 | `LOCATION_SAMPLING_ENABLED` | `true` | Periodic location samples to Postgres (history for delay analysis, not on the ping path) |
 | `LLM_PROVIDER` | `none` | `gemini`, `groq` or `none` |
@@ -109,8 +111,8 @@ When `DEMO_SEED=true` the app creates these accounts at startup (idempotent):
 
 | Role | Email | Password |
 |---|---|---|
-| customer | `customer1@tomato.test`, `customer2@tomato.test` | `Demo@12345` |
-| restaurant | `restaurant1@tomato.test` (Demo Biryani House), `restaurant2@tomato.test` (Demo Pizza Corner) | `Demo@12345` |
+| customer | `customer1@tomato.test`, `customer2@tomato.test`, `customer3@tomato.test` | `Demo@12345` |
+| restaurant | `restaurant1@tomato.test` (Demo Biryani House), `restaurant2@tomato.test` (Demo Pizza Corner), `restaurant3@tomato.test` (Demo Dosa Point) | `Demo@12345` |
 | rider | `rider1@tomato.test`, `rider2@tomato.test`, `rider3@tomato.test` (capacity 2) | `Demo@12345` |
 | admin | `admin@tomato.test` | local profile: `Demo@12345`. **In `prod` the value of `DEMO_ADMIN_PASSWORD`**; the public demo password is never used for the admin there |
 
@@ -133,6 +135,7 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 | Method and path | Who | Purpose |
 |---|---|---|
 | `POST /api/auth/login`, `GET /api/auth/me` | public / any | Login, current actor |
+| `GET /api/restaurants` | any authenticated | Restaurants; a customer with a home location gets those within the delivery radius, closest first, with `distance_km` on each and `filtered_by_distance: true` |
 | `GET /api/restaurants/{id}/menu` | any authenticated | Menu items and prices |
 | `POST /api/orders` (header `Idempotency-Key`) | customer | Create an order in status PLACED; the total is computed server-side |
 | `GET /api/orders/{id}` | owner customer, own restaurant, assigned rider, admin | Order with items, rider, timestamps, `eta_seconds` |
@@ -148,6 +151,8 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 | `POST /api/riders/{id}/offers/{offerId}/decline` | the rider | Releases the offer at once |
 | `POST /api/support/ask` `{question, order_id?}` | customer (own orders), admin (needs `order_id`) | AI support answer with tools |
 | `GET /api/admin/delays` | admin | Delay classifications for ops |
+| `GET`, `PUT /api/admin/settings/delivery` `{"max_delivery_km": 10}` | admin | Read or change the delivery radius |
+| `GET`, `PUT /api/admin/settings/dispatch` `{"radius_steps_km": [2, 4, 6]}` | admin | Read or change the rider search radius steps |
 | `GET /api/admin/surge` | admin | Surge level per geohash-5 cell |
 | `GET /api/admin/dispatch/stats` | admin | Queue depth, `double_assignments` and `riders_over_capacity` (both should be 0), time-to-offer and time-to-assign percentiles |
 | `POST /api/eval/actors` | public, only when `EVAL_ENABLED=true` | Test hook |

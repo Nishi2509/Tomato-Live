@@ -12,6 +12,7 @@ import com.tomatolive.order.OrderStatus;
 import com.tomatolive.rider.NearbyRider;
 import com.tomatolive.rider.RiderCapacity;
 import com.tomatolive.rider.RiderLocator;
+import com.tomatolive.settings.DispatchSettings;
 import com.tomatolive.shared.config.AppProperties;
 import java.time.Clock;
 import java.time.Duration;
@@ -61,6 +62,7 @@ public class DispatchEngine {
     private final CandidatePolicy policy;
     private final BatchingAdvisor batching;
     private final AppProperties.Dispatch config;
+    private final DispatchSettings settings;
     private final DispatchMetrics metrics;
     private final ApplicationEventPublisher events;
     private final Clock clock;
@@ -74,6 +76,7 @@ public class DispatchEngine {
             CandidatePolicy policy,
             BatchingAdvisor batching,
             AppProperties props,
+            DispatchSettings settings,
             DispatchMetrics metrics,
             ApplicationEventPublisher events,
             Clock clock,
@@ -85,6 +88,7 @@ public class DispatchEngine {
         this.policy = policy;
         this.batching = batching;
         this.config = props.dispatch();
+        this.settings = settings;
         this.metrics = metrics;
         this.events = events;
         this.clock = clock;
@@ -231,7 +235,7 @@ public class DispatchEngine {
 
     /** One pass over the radius steps; {@code lastOffered} (may be empty) orders candidates oldest-offer first. */
     private Reserved search(DispatchContext context, Set<UUID> excluded, Map<UUID, Instant> lastOffered) {
-        for (int radius : policy.radiusStepsMeters(context, config.radiusStepsM())) {
+        for (int radius : policy.radiusStepsMeters(context, settings.radiusStepsMeters())) {
             List<NearbyRider> nearby = locator.nearbyOnline(context.pickup(), radius, config.candidateLimit()).stream()
                     .filter(n -> !excluded.contains(n.riderId()))
                     .toList();

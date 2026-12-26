@@ -11,11 +11,13 @@ import com.tomatolive.order.infrastructure.IdempotencyRepository;
 import com.tomatolive.order.infrastructure.OrderRepository;
 import com.tomatolive.order.infrastructure.OrderRepository.NewItem;
 import com.tomatolive.order.infrastructure.OrderRepository.NewOrder;
+import com.tomatolive.settings.DeliverySettings;
 import com.tomatolive.shared.geo.GeoPoint;
 import com.tomatolive.shared.security.CurrentActor;
 import com.tomatolive.shared.web.ApiException;
 import com.tomatolive.shared.web.ErrorCode;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -31,6 +33,7 @@ public class OrderService {
     private final OrderRepository orders;
     private final PricingService pricing;
     private final ActorDirectory directory;
+    private final DeliverySettings delivery;
     private final ApplicationEventPublisher events;
     private final JsonMapper mapper;
 
@@ -39,12 +42,14 @@ public class OrderService {
             OrderRepository orders,
             PricingService pricing,
             ActorDirectory directory,
+            DeliverySettings delivery,
             ApplicationEventPublisher events,
             JsonMapper mapper) {
         this.idempotency = idempotency;
         this.orders = orders;
         this.pricing = pricing;
         this.directory = directory;
+        this.delivery = delivery;
         this.events = events;
         this.mapper = mapper;
     }
@@ -66,6 +71,8 @@ public class OrderService {
                         .orElseThrow(() -> new ApiException(
                                 ErrorCode.VALIDATION_FAILED,
                                 "No delivery location given and the customer has no saved location."));
+        // A refusal rolls the transaction back, so the idempotency claim above is released too.
+        requireDeliverable(restaurant.location(), drop);
 
         List<PricingService.Priced> priced = pricing.price(cmd.restaurantId(), cmd.items());
         BigDecimal total = PricingService.total(priced);
@@ -93,6 +100,29 @@ public class OrderService {
         events.publishEvent(new OrderStatusChanged(
                 id, null, OrderStatus.PLACED, customer.id(), customer.role().name(), created.placedAt()));
         return new CreateResult(id, 201, body, false);
+    }
+
+    private void requireDeliverable(GeoPoint from, GeoPoint to) {
+        double limitKm = delivery.maxDeliveryKm();
+        double km = from.distanceMetersTo(to) / 1000;
+        if (km > limitKm) {
+            throw new ApiException(ErrorCode.OUT_OF_DELIVERY_RANGE, outOfRangeDetail(km, limitKm));
+        }
+    }
+
+    static String outOfRangeDetail(double km, double limitKm) {
+        BigDecimal limit = BigDecimal.valueOf(limitKm);
+        BigDecimal shown = BigDecimal.valueOf(km).setScale(1, RoundingMode.HALF_UP);
+        if (shown.compareTo(limit) <= 0) {
+            // Rounded up so a refused distance never prints as within the limit.
+            shown = BigDecimal.valueOf(km).setScale(1, RoundingMode.UP);
+        }
+        return "This restaurant does not deliver to your location (" + plain(shown) + " km away; the limit is "
+                + plain(limit) + " km).";
+    }
+
+    private static String plain(BigDecimal km) {
+        return km.stripTrailingZeros().toPlainString();
     }
 
     private CreateResult replay(UUID customerId, String key, String requestHash) {

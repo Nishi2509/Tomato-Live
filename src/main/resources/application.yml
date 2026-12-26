@@ -68,7 +68,8 @@ app:
     offer-timeout-seconds: ${DISPATCH_OFFER_TIMEOUT_SECONDS:30}
     rider-offline-after-seconds: ${RIDER_OFFLINE_AFTER_SECONDS:60}
     batching-enabled: ${BATCHING_ENABLED:true}
-    # Search radii (metres) tried in order until a rider can be offered the order.
+    # Default search radii (metres) tried in order until a rider can be offered the order: 1 to 5 ascending
+    # values from 500 to 20000. The admin can change them at runtime and the stored value then wins.
     radius-steps-m: ${DISPATCH_RADIUS_STEPS_M:2000,4000,6000}
     idle-sleep-ms: ${DISPATCH_IDLE_SLEEP_MS:250}
     candidate-limit: ${DISPATCH_CANDIDATE_LIMIT:50}
@@ -102,6 +103,9 @@ app:
     interval-ms: ${SURGE_INTERVAL_MS:5000}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
+  delivery:
+    # Initial delivery radius; the admin can change it at runtime and the stored value then wins.
+    max-km: ${DELIVERY_MAX_KM:10}
   default-item-price: ${DEFAULT_ITEM_PRICE:199.00}
   location-sampling-enabled: ${LOCATION_SAMPLING_ENABLED:true}
   demo-seed: ${DEMO_SEED:false}
