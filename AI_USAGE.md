@@ -17,15 +17,15 @@ Claude Code ran as a **Lead** in the main session and delegated each task to a s
 
 Project memory lived in a private notes vault (requirements, architecture, 17 decision records, task notes, QA reports, session logs). It is not part of this repository; the essentials are restated in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-The loop per task: the Lead wrote a task note (scope, files owned, acceptance criteria) → a developer built it and wrote tests → a reviewer reviewed it → fix rounds until approved (after three rounds the Lead fixed the rest directly) → milestone QA. The work was 23 tasks over three days (2026-12-21 to 2026-12-23).
+The loop per task: the Lead wrote a task note (scope, files owned, acceptance criteria) → a developer built it and wrote tests → a reviewer reviewed it → fix rounds until approved (after three rounds the Lead fixed the rest directly) → milestone QA. The core was 23 tasks over three days (2026-12-21 to 2026-12-23). Extras the human asked for (restaurant list, menu management, sign-up, a demo web UI, delivery radius, rider search radius, onboarding approval), the deployment and production QA followed through 2026-12-26: 38 tasks in all.
 
 ## What the human decided and did
 
-- **Requirements:** supplied the assignment, answered open questions, and approved the plan at a gate before any code was written (2026-12-22). Stack choices were the human's: Java 17, a modular monolith, SSE, backend first and a frontend later, Oracle Cloud hosting.
-- **Gates:** plan approval before coding, and approval before anything irreversible or outward-facing (the first deploy is a second gate and has not happened yet). Defaults for four open questions (lenient request bodies, 409 on a replayed webhook, amount in major units or minor units, our own tool names) were proposed by the Lead and accepted at the first gate.
+- **Requirements:** supplied the assignment, answered open questions, and approved the plan at a gate before any code was written (2026-12-22). Stack choices were the human's: Java 17, a modular monolith, SSE, backend first and a frontend later, Oracle Cloud hosting (moved to Google Cloud when Oracle had no free ARM capacity). Each later feature was the human's request, handled as a change request with its own plan, review and QA.
+- **Gates:** plan approval before coding, and approval before anything irreversible or outward-facing (the first deploy, on 2026-12-25, went through the second gate, as did each production data wipe). Defaults for four open questions (lenient request bodies, 409 on a replayed webhook, amount in major units or minor units, our own tool names) were proposed by the Lead and accepted at the first gate.
 - **Git:** agents were forbidden to commit, stage or push. The human reviews and commits everything, using a helper that only drafts commit messages.
-- **Things only the human can provide:** the cloud VM, the DNS name, the LLM API key and the production admin password. None is in the repo.
-- Items still open for the human: the live provider check, the deployment, and the submission declaration.
+- **Things only the human can provide:** the cloud VM, the DNS name, the LLM API key and the production secrets. None of the secrets is in the repo; the live admin password is published in the README on purpose, as a demo-only login for evaluators.
+- Left for the human: the submission declaration.
 
 > **Author's statement on personal review of the code.** 
 I directed the development of this project and take ownership of the final result. However, I want to be transparent that I did not personally write all the code, nor have I reviewed every line individually. My review focused primarily on application behaviour, architectural decisions, and overall functionality rather than a complete line-by-line code review.
@@ -49,10 +49,11 @@ Essentially all of the code, tests, migrations, deployment files and the first d
 - **Tests per task:** every task note lists acceptance criteria; developers wrote tests for each, against real PostgreSQL and Redis through Testcontainers (never an in-memory substitute). A reviewer re-ran the task's tests independently.
 - **Architecture test:** `ModularityTests` (Spring Modulith) fails the build on a forbidden module dependency or cycle.
 - **Race tests:** concurrent accepts, accept versus expiry at the 30 s boundary, accept versus cancel, capacity under load, and a mini evaluator (100 riders, 300 orders). They sample the database invariants every 15 ms and fail on any deadlock log line, failed job or constraint violation. They were repeated ten times; a test that only counted 200 and 409 and hid the cause of a failure was changed to report every status.
-- **Independent QA:** a separate QA agent tested through HTTP only, for M1-M2 and M3 (reports: 0 critical or major bugs, 6 minor, all fixed). M4-M5 QA is still to do.
+- **Independent QA:** a separate QA agent tested through HTTP only, for every milestone (M1-M2, M3, M4-M6), end to end after the extras, and twice against the live deployment on 2026-12-26 (both rounds: 0 critical or major bugs; every minor bug fixed except one network observation, BUG-018, see below).
 - **Simulator and load runs:** 100 riders and 200 or 300 orders with signed webhooks, results in the [README](README.md#simulator-and-results). Both invariants (`double_assignments`, `riders_over_capacity`) were 0 in every recorded run.
 - **A real local deployment check:** the production compose stack was run locally through Caddy and exercised end to end.
-- **Not verified yet:** a call to a real Gemini or Groq model (no key was available; the client was tested against a fake model and a local stub server), the deployment on a public host, and ping latency on that host.
+- **Production checks (2026-12-26):** the deployment runs with a real Gemini model and answers were checked live; the evaluator-style load (100 riders, 300 orders) gave 0 double assignments and 0 riders over capacity on the live host; location ping p95 was about 400 ms from a laptop in India, mostly network time.
+- **Not verified:** a live Groq call (supported, never exercised). BUG-018: from one laptop, 1-3% of new connections to the live host stalled while other hosts did not; the server showed no dropped or overflowing connections, so the network path is the likely cause.
 
 ## Defects the AI review and QA process caught
 
@@ -65,6 +66,7 @@ These were found by reviewers, QA, test runs or the simulator, not by the agent 
 5. **JWT in proxy logs (local stack check).** The Caddy access log filter removed `?access_token=`, but the reverse proxy's "aborting with incomplete response" warning, logged whenever an SSE client disconnects early, printed the full URL including the customer's token. Fix: a global log filter. It still needs a re-check in the next full run.
 6. **Hallucination gaps in the AI answer validator (two review rounds).** Cancelling a claim on any negation anywhere in the clause let "After checking, I can see your order is delivered" and "No worries, your order has been delivered" pass on a READY order; "the rider has picked it up" was not recognised as PICKED_UP; and true statements such as "no rider has been assigned yet" were rejected. Also, the tool schema with an empty `properties` object would likely have made Gemini reject every call. After the fixes the validator checks a short window before each mention and has separate rules for rider claims; the Lead signed it off knowing some comma-less run-ons may still slip through, with the rule-based answer as the backstop.
 7. **Smaller catches:** the first dispatch version could exclude the only nearby rider for 5 minutes after one expired offer (a fallback pass was added); the simulator exposed Redis command timeouts as HTTP 500 (now 503 with `Retry-After`); QA found fractional quantities silently truncated, a NUL character and a huge exponent amount causing 500s, a latitude beyond 85.05 causing a 500, and non-owner access answering 404 where the contract says 403.
+8. **Production and browser QA catches (2026-12-25 and 26):** an offline rider kept sending location pings during the drive simulation (BUG-017); the menu opened below a long restaurant list and confused users; an oversize webhook answered 413 in the container's default format instead of problem+json, at both the app and the proxy (BUG-019, BUG-021); HTTPS responses had no HSTS header (BUG-020). All fixed and re-verified on the live site.
 
 ## Where the AI process went wrong
 
@@ -73,7 +75,7 @@ These were found by reviewers, QA, test runs or the simulator, not by the agent 
 - Scheduled jobs inside unrelated tests caused flaky failures twice; the test profile now disables them.
 - Unfamiliar-API risk: the stack is new (Spring Boot 4.2, Jackson 3, Testcontainers 2), so online examples targeted older versions; library versions and the Java 17 support were checked against official documentation and recorded.
 - One bonus task (batching) was stopped mid-work, left in a broken state, and completed by a fresh developer reading the current files.
-- The LLM provider assumptions (endpoints, model names, thought-signature handling) were written from documentation, not from a live call.
+- The LLM provider assumptions (endpoints, model names, thought-signature handling) were written from documentation before any live call; a live Gemini call on the deployment later confirmed them.
 
 ## Where the process decisions are recorded
 

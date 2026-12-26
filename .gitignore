@@ -30,3 +30,7 @@ Thumbs.db
 # Obsidian project vault (documentation, not part of the repo)
 Tomato Live/
 deploy/oci-retry.log
+
+# Python bytecode from the sim/ and deploy/ helper scripts
+__pycache__/
+*.pyc

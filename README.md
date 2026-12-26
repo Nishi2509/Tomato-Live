@@ -23,6 +23,7 @@ Stack: Java 17, Spring Boot 4.2.1 (Spring Modulith 2.2), PostgreSQL 18, Redis 8.
 12. [Simulator and results](#simulator-and-results)
 13. [Why the packages are organised by module, not by layer](#why-the-packages-are-organised-by-module-not-by-layer)
 14. [Deployment](#deployment)
+15. [AI usage log](#ai-usage-log)
 
 ## Quick start
 
@@ -107,14 +108,14 @@ All settings are environment variables. `.env.example` lists them with placehold
 
 ## Demo logins
 
-When `DEMO_SEED=true` the app creates these accounts at startup (idempotent):
+When `DEMO_SEED=true` the app creates these accounts at startup (idempotent). **They work on the live site, https://tomato-our-first-choice.duckdns.org, as well as locally.**
 
 | Role | Email | Password |
 |---|---|---|
 | customer | `customer1@tomato.test`, `customer2@tomato.test`, `customer3@tomato.test` | `Demo@12345` |
 | restaurant | `restaurant1@tomato.test` (Demo Biryani House), `restaurant2@tomato.test` (Demo Pizza Corner), `restaurant3@tomato.test` (Demo Dosa Point) | `Demo@12345` |
 | rider | `rider1@tomato.test`, `rider2@tomato.test`, `rider3@tomato.test` (capacity 2) | `Demo@12345` |
-| admin | `admin@tomato.test` | local profile: `Demo@12345`. **In `prod` the value of `DEMO_ADMIN_PASSWORD`**; the public demo password is never used for the admin there |
+| admin | `admin@tomato.test` | **Live site: `Admin@12345`** (set with `DEMO_ADMIN_PASSWORD`; a demo-only account on demo data). Local profile: `Demo@12345` |
 
 How they work: `POST /api/auth/login` with `{"email","password"}` returns `{access_token, token_type, expires_in, role, actor_id}`. Send the token as `Authorization: Bearer <token>`. `actor_id` is the user's id (for a rider it is the id used in `/api/riders/{id}/...`; for a restaurant it is the restaurant id).
 
@@ -273,7 +274,7 @@ An optional demo UI is served by the app itself at `/` (for example `http://loca
 
 | Role | Screen |
 |---|---|
-| any | One-click demo logins for customer, restaurant and rider; for the admin the email is filled and the password is typed (in `prod` it is `DEMO_ADMIN_PASSWORD`) |
+| any | One-click demo logins for customer, restaurant and rider; for the admin the email is filled and the password is typed (live site: `Admin@12345`) |
 | customer | Pick a demo restaurant (or type any restaurant id), menu, cart, place the order (a fresh `Idempotency-Key`, reused on a retry), my orders with Cancel while PLACED, and an order page with a live map (restaurant, drop-off, moving rider), status timeline, ETA, the stream state and an "Ask support" box. Payment is an admin step, the page says so |
 | restaurant | Own orders, refreshed every 3 s: Accept (optional prep minutes, needs a paid order), Ready, Cancel |
 | rider | Go online (a ping every 10 s), click the map to move, "Drive to pickup" and "Drive to customer" simulators (a ping every step), offers polled every 2 s with a 30 s countdown and Accept or Decline, Picked up and Delivered. The orders the rider accepted are remembered in the tab (`sessionStorage`) |
@@ -300,6 +301,7 @@ To take one order through all four roles you can use four browser windows (each 
 | Bonus: surge-aware assignment | Done | Per-cell demand/supply ratio gives NORMAL, BUSY or SURGE, which widens the search radius, relaxes batching and adds an ETA buffer. `GET /api/admin/surge`. The 30 s offer timeout is kept at every level because it is a tested contract. Independent QA: pass |
 | Bonus: batching | Done, default on (`BATCHING_ENABLED`) | A rider holding one order can be offered a second only if it is on the route (pickup and drop-off proximity); at most 2 orders per rider. Race runs with batching on; independent QA: pass (expiry, cancel of either order, at most 2 per rider, 0 double assignments) |
 | Demo web UI | Done | Optional browser UI at `/` (plain HTML/JS, no build, no new endpoints): login, customer ordering and live tracking map, restaurant, rider and admin screens. See [Web UI](#web-ui) |
+| Extras beyond the brief | Done | Restaurant list and menu management, customer sign-up, Pay now (mock), restaurant and rider self-registration with admin approval (unapproved riders get no offers, unapproved restaurants are hidden), admin user lists, admin-set delivery radius and rider search radius, optional "Use my location" for riders. Independent QA locally and on the live site: pass |
 | Deployment, live link | Done | https://tomato-our-first-choice.duckdns.org on a Google Cloud VM (Compose: Caddy with Let's Encrypt HTTPS and HSTS, app, Postgres, Redis). Two production end-to-end QA rounds on 2026-12-26: pass, 0 critical, 0 major; load of 100 riders and 300 orders gave 0 double assignments and 0 over capacity |
 
 ## Known limitations
@@ -390,3 +392,12 @@ src/main/resources/db/migration/   V1 schema, V2 constraints and indexes, V3 del
 ## Deployment
 
 `Dockerfile` (multi-stage, Temurin 17, non-root), `compose.prod.yaml` (Caddy with automatic HTTPS, app, Postgres, Redis, memory limits, health checks, restart policies, log rotation), `deploy/Caddyfile`, `deploy/backup.sh` (nightly `pg_dump`, keeps 7) and the step-by-step [deploy/RUNBOOK.md](deploy/RUNBOOK.md) for a Linux VM with a DuckDNS hostname (written for Oracle Cloud; the same steps were used on Google Cloud). **Live:** https://tomato-our-first-choice.duckdns.org runs on a Google Cloud e2-medium VM (asia-south1, Ubuntu 24.04, 4 GB RAM plus 2 GB swap) with `compose.prod.yaml` and a small override that sets the JVM heap to 1 GB and Postgres `shared_buffers` to 256 MB. HTTP redirects to HTTPS; the certificate is from Let's Encrypt via Caddy.
+
+## AI usage log
+
+Built with AI coding agents (Claude Code) under human direction; the full log, including what the review and QA process caught and where the process went wrong, is in [AI_USAGE.md](AI_USAGE.md). In short:
+
+- **Who did what:** a lead agent planned and reviewed; developer agents wrote the code and tests one task at a time; separate reviewer and QA agents checked each task and each milestone. The human set the requirements and stack, approved the plan before any code and every irreversible step (deploys, data wipes), asked for the extra features, tested the app, and committed every change; agents could not commit.
+- **Generated by AI:** essentially all code, tests, migrations, deployment files and first drafts of the documentation.
+- **How it was verified:** 785 automated tests against real PostgreSQL and Redis (Testcontainers), including dispatch race tests; Spring Modulith boundary checks; black-box QA per milestone; two end-to-end QA rounds on the live site with an evaluator-style load (100 riders, 300 orders: 0 double assignments, 0 riders over capacity).
+- **Notable catches:** a deadlock in the dispatch claim query, a connection-pool deadlock in tracking, SSE ordering gaps, hallucination gaps in the AI answer validator, and a JWT leaking into proxy logs; all fixed with tests.

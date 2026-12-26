@@ -9,13 +9,14 @@ Contents: [Modules](#modules) · [Data model](#data-model) · [Order state machi
 | Module | Responsibility | Owns |
 |---|---|---|
 | `shared` (open) | JWT security, problem-detail error handling, rate-limit filter, geo utilities (haversine, geohash), `/docs`, config properties, injected `Clock` | none |
-| `identity` | Users, login, token issuing glue, customer and restaurant profiles, menus, demo seed | `app_user`, `customer`, `restaurant`, `menu_item` |
+| `identity` | Users, login, token issuing glue, sign-up (customer; restaurant and rider start PENDING), admin approval and user lists, customer and restaurant profiles, menus, demo seed | `app_user`, `customer`, `restaurant`, `menu_item` |
 | `order` | Idempotent creation, server-side pricing, state machine, cancellation rules, queries | `orders`, `order_item`, `order_status_history`, `idempotency_key` |
 | `payment` | Webhook verification, event dedupe, mock provider | `payment_event` |
-| `rider` | Capacity counters, location ingestion (Redis GEO), presence, offline sweeper, location sampling | `rider`, `rider_location_sample`, Redis `geo:riders`, `presence:riders`, `rider:{id}:loc` |
+| `rider` | Capacity counters, approval status (only APPROVED riders get offers), location ingestion (Redis GEO), presence, offline sweeper, location sampling | `rider`, `rider_location_sample`, Redis `geo:riders`, `presence:riders`, `rider:{id}:loc` |
 | `dispatch` | Job queue and worker, candidate selection, offers, accept and decline, expiry, assignments, surge, batching, stats | `dispatch_job`, `offer`, `assignment`, Redis `surge:cell:*` |
 | `tracking` | SSE hub, Redis pub/sub fan-out, ETA engine, track cache, heartbeats | Redis `track:order:{id}` (channel), `order:{id}:track`, `order:{id}:seq`, `rider:{id}:route` |
 | `support` | `/api/support/ask`, tools, LLM client, grounding validator, rule-based fallback, delay classifier and sweeper | `delay_classification` |
+| `settings` | Admin-changeable runtime settings: maximum delivery distance and the dispatch search radius steps, cached, falling back to config | `app_setting` |
 | `eval` | `POST /api/eval/actors`, only when `EVAL_ENABLED=true` | none |
 
 ```mermaid
@@ -32,6 +33,7 @@ flowchart TB
     dispatch
     tracking
     support
+    settings
     eval
   end
   payment --> order
@@ -45,6 +47,10 @@ flowchart TB
   support --> order
   support --> rider
   support --> dispatch
+  order --> settings
+  dispatch --> settings
+  identity --> settings
+  identity --> rider
   eval --> identity
   eval --> rider
   order -. "in-transaction events: READY, CANCELLED, DELIVERED" .-> dispatch
@@ -93,6 +99,18 @@ erDiagram
     int capacity "1 to 10"
     int active_load
     int pending_offers
+    text approval_status "PENDING APPROVED REJECTED"
+  }
+  restaurant {
+    uuid id PK
+    text name
+    float lat
+    float lng
+    text approval_status "PENDING APPROVED REJECTED"
+  }
+  app_setting {
+    text key PK
+    text value
   }
   dispatch_job {
     uuid order_id PK
@@ -129,7 +147,7 @@ erDiagram
   }
 ```
 
-Migrations are Flyway: `V1` tables and foreign keys (plus the Spring Modulith event-publication tables), `V2` constraints and indexes, `V3` one delay classification row per order. Hibernate runs with `ddl-auto: validate`.
+Migrations are Flyway: `V1` tables and foreign keys (plus the Spring Modulith event-publication tables), `V2` constraints and indexes, `V3` one delay classification row per order, `V4` menu item availability, `V5` the `app_setting` table, `V6` approval status, rejection reason and review time on `restaurant` and `rider` (existing rows become APPROVED; only self-registration writes PENDING). Hibernate runs with `ddl-auto: validate`.
 
 **The constraints that carry the invariants** (the last line of defence: a buggy code path cannot commit a violation):
 
@@ -294,7 +312,7 @@ sequenceDiagram
 
 ## Deployment
 
-Docker Compose (`compose.prod.yaml`) runs Caddy (HTTPS from Let's Encrypt, SSE flushing, `access_token` stripped from logs), the app (Temurin 17 JRE, non-root, 1.5 GB heap in a 2.5 GB limit), Postgres 18 and Redis 8.12 (`noeviction`, a snapshot every 60 s if 1000 keys changed), each with health checks, `restart: unless-stopped` and log rotation; a nightly `pg_dump` keeps 7 backups. The target is an Oracle Cloud Always Free ARM VM. Steps: [deploy/RUNBOOK.md](deploy/RUNBOOK.md).
+Docker Compose (`compose.prod.yaml`) runs Caddy (HTTPS from Let's Encrypt, SSE flushing, `access_token` stripped from logs), the app (Temurin 17 JRE, non-root, 1.5 GB heap in a 2.5 GB limit), Postgres 18 and Redis 8.12 (`noeviction`, a snapshot every 60 s if 1000 keys changed), each with health checks, `restart: unless-stopped` and log rotation; a nightly `pg_dump` keeps 7 backups. **Live:** https://tomato-our-first-choice.duckdns.org on a Google Cloud e2-medium VM (2 vCPU, 4 GB RAM plus 2 GB swap, asia-south1), with a small override that sets the heap to 1 GB and Postgres `shared_buffers` to 256 MB; Caddy adds HSTS and answers oversize bodies with problem+json. The runbook was written for an Oracle Cloud Always Free ARM VM (no capacity was available) and the same steps were used on Google Cloud: [deploy/RUNBOOK.md](deploy/RUNBOOK.md).
 
 ## Key trade-offs
 
@@ -313,3 +331,6 @@ Docker Compose (`compose.prod.yaml`) runs Caddy (HTTPS from Let's Encrypt, SSE f
 | Surge and batching | Greedy nearest-first, tuned by a per-cell level; rule-based batching | Global matching or demand forecasting: hard to explain, test, or combine with sequential offers. The cost is non-optimal assignments and hard cell edges |
 | Structure | Modular monolith, packages by module, boundaries tested | Microservices: operational cost with no benefit at this scale; layer-based packages: no enforceable boundaries |
 | Java 17 | Boot 4.2 supports it; it was already installed | No virtual threads, so LLM calls block a request thread (bounded by the rate limit) |
+| Auth tokens | One access JWT, 24 h, no refresh token | Refresh tokens with rotation and revocation: the right next step for real users, but extra endpoints, storage and client logic beyond this brief; listed as future work |
+| Onboarding | Self-registered restaurants and riders start PENDING; the admin approves, rejects or suspends; demo, admin-created and eval accounts start APPROVED | Open sign-up: anyone could appear to customers or take orders. Approving eval actors too: would break the evaluator's automated flow |
+| Delivery range and search radius | Stored in `app_setting`, changed by the admin at runtime, validated, cached, config as fallback | Config only: a restart for every change. Per-restaurant radius: more realistic, more UI, not needed for the brief |
