@@ -16,6 +16,8 @@
   const DRIVE_STEPS = 20;
   const DRIVE_STEP_MS = 700;
   const START_POS = { lat: 12.9716, lng: 77.5946 };
+  const PHONE_PATTERN = '\\+?[0-9]{7,15}';
+  const PHONE_HINT = '7 to 15 digits, with an optional +.';
   const OSM_ATTRIBUTION =
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
@@ -86,6 +88,7 @@
     home: 'M4 11l8-7 8 7M6 10v10h12V10M10 20v-6h4v6',
     clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
     x: 'M6 6l12 12M18 6L6 18',
+    pin: 'M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 100-5 2.5 2.5 0 000 5z',
     alert: 'M12 3l10 18H2L12 3zM12 10v5M12 18v.5',
     info: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v6M12 7.5v.5',
     inbox: 'M3 13l3-8h12l3 8M3 13v6h18v-6M3 13h5a4 4 0 008 0h5',
@@ -146,6 +149,13 @@
     const t = h('div', { class: 'toast' + (isError ? ' error' : '') }, icon(isError ? 'alert' : 'check'), h('span', {}, message));
     document.getElementById('toasts').append(t);
     setTimeout(() => t.remove(), isError ? 7000 : 3500);
+  }
+
+  /** Error line inside a dialog: a toast would sit under the modal backdrop. say() with no text clears it. */
+  function errorLine() {
+    const el = h('p', { class: 'form-error', role: 'alert' });
+    el.say = (text) => (el.textContent = text || '');
+    return el;
   }
 
   // Button handlers are async and call api(), which already toasts its own errors. Anything else that
@@ -258,6 +268,71 @@
 
   /** Parse an optional numeric input: empty gives undefined. */
   const optNum = (el) => (el.value.trim() === '' ? undefined : Number(el.value));
+
+  /** WAI-ARIA tab keys: arrows, Home and End move to a tab, select it and focus it. */
+  function tabKeys(tabs, select) {
+    tabs.forEach((tab, i) =>
+      tab.addEventListener('keydown', (ev) => {
+        const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[ev.key];
+        if (to === undefined) return;
+        ev.preventDefault();
+        const next = (to + tabs.length) % tabs.length;
+        select(next);
+        tabs[next].focus();
+      }),
+    );
+  }
+
+  // ---- restaurant and rider approval (CR-003) --------------------------------------------------
+  const APPROVAL_POLL_MS = 15000;
+
+  /**
+   * Banner for an account that is not approved, kept current by reading /api/auth/me. The last answer
+   * is kept with the login, so a re-render gates the screen at once. An older server sends no
+   * approval_status, which counts as approved. onStatus runs on the first and on every changed status.
+   */
+  function approvalWatch(ctx, pendingHint, onStatus) {
+    const banner = h('div', { class: 'approval', id: 'approval-banner', role: 'status' });
+    const paint = painter(banner);
+    let status = null;
+
+    function show(next, reason) {
+      banner.className = 'approval' + (next === 'REJECTED' ? ' rejected' : '');
+      banner.hidden = next !== 'PENDING' && next !== 'REJECTED';
+      paint([next, reason], () => {
+        if (next === 'PENDING') return [icon('clock'), h('div', {}, h('strong', {}, 'Waiting for admin approval.'), ' ' + pendingHint)];
+        if (next === 'REJECTED') return [icon('alert'), h('div', {}, h('strong', {}, 'Your account was rejected.'), ' Reason: ' + (reason || 'not given'))];
+        return null;
+      });
+      if (next === status) return;
+      if (status && next === 'APPROVED') toast('Your account is approved.');
+      status = next;
+      onStatus(next);
+    }
+
+    return {
+      banner,
+      blocked: () => status === 'PENDING' || status === 'REJECTED',
+      /** Shows the cached status at once; the promise resolves after the first /me answer or failure. */
+      start() {
+        show(auth.approval || 'APPROVED', auth.rejection);
+        return new Promise((answered) => {
+          ctx.poll(async () => {
+            try {
+              const me = await api('GET', '/api/auth/me', { quiet: true });
+              if (!ctx.alive || !auth) return;
+              auth.approval = me.approval_status || 'APPROVED';
+              auth.rejection = me.rejection_reason || null;
+              sessionStorage.setItem('tl_auth', JSON.stringify(auth));
+              show(auth.approval, auth.rejection);
+            } finally {
+              answered();
+            }
+          }, APPROVAL_POLL_MS);
+        });
+      },
+    };
+  }
 
   // ---- view lifecycle --------------------------------------------------------------------------
   let current = null;
@@ -396,8 +471,8 @@
     const email = h('input', { type: 'email', placeholder: 'you@example.com', id: 'login-email', autocomplete: 'username' });
     const password = h('input', { type: 'password', placeholder: 'password', id: 'login-password', autocomplete: 'current-password' });
 
-    function signIn(res, e) {
-      auth = { token: res.access_token, role: res.role, actorId: res.actor_id, email: e };
+    function signIn(res, e, approval) {
+      auth = { token: res.access_token, role: res.role, actorId: res.actor_id, email: e, approval };
       sessionStorage.setItem('tl_auth', JSON.stringify(auth));
       location.hash = '#/' + auth.role.toLowerCase();
       route();
@@ -407,15 +482,72 @@
       signIn(await api('POST', '/api/auth/login', { body: { email: e, password: p } }), e);
     }
 
-    // -- customer sign-up: same token handling as login
-    const rName = h('input', { id: 'reg-name', autocomplete: 'name', maxLength: 100 });
-    const rEmail = h('input', { id: 'reg-email', type: 'email', autocomplete: 'email', placeholder: 'you@example.com' });
-    const rPass = h('input', { id: 'reg-password', type: 'password', autocomplete: 'new-password', minLength: 8, maxLength: 72 });
+    // -- sign-up (customer, restaurant owner, rider): same token handling as login
+    const rName = h('input', { id: 'reg-name', autocomplete: 'name', maxLength: 100, required: true });
+    const rEmail = h('input', { id: 'reg-email', type: 'email', autocomplete: 'email', placeholder: 'you@example.com', maxLength: 254, required: true });
+    const rPass = h('input', { id: 'reg-password', type: 'password', autocomplete: 'new-password', minLength: 8, maxLength: 72, required: true });
     // A delivery location is needed to order (the UI sends no drop-off), so it is required here and
     // prefilled with a point near the demo restaurants (BUG-012).
     const rLat = h('input', { id: 'reg-lat', type: 'number', step: 'any', min: -90, max: 90, value: '12.9616', required: true });
     const rLng = h('input', { id: 'reg-lng', type: 'number', step: 'any', min: -180, max: 180, value: '77.6000', required: true });
+    // Restaurant and rider fields. A hidden fieldset is also disabled, so its rules do not block submit.
+    const oLat = h('input', { id: 'reg-rest-lat', type: 'number', step: 'any', min: -85.05, max: 85.05, value: '12.9716', required: true });
+    const oLng = h('input', { id: 'reg-rest-lng', type: 'number', step: 'any', min: -180, max: 180, value: '77.5946', required: true });
+    const oPrep = h('input', { id: 'reg-rest-prep', type: 'number', min: 1, max: 120, step: 1, placeholder: 'default' });
+    const dPhone = h('input', { id: 'reg-phone', type: 'tel', autocomplete: 'tel', pattern: PHONE_PATTERN, title: PHONE_HINT });
+    const field = (label, input, hint) =>
+      h('div', { class: 'field' }, h('label', { for: input.id }, label), input, hint ? h('small', { class: 'muted' }, hint) : null);
+    const roleFields = {
+      customer: h('fieldset', { class: 'plain stack' },
+        h('div', { class: 'row2' }, field('Delivery latitude', rLat), field('Delivery longitude', rLng)),
+        h('small', { class: 'muted' }, 'Orders are delivered here. The default is near the demo restaurants.'),
+      ),
+      restaurant: h('fieldset', { class: 'plain stack' },
+        h('div', { class: 'row2' }, field('Restaurant latitude', oLat), field('Restaurant longitude', oLng)),
+        field('Prep minutes (optional)', oPrep, '1 to 120.'),
+        h('small', { class: 'muted' }, 'Customers see your restaurant after an admin approves it.'),
+      ),
+      rider: h('fieldset', { class: 'plain stack' },
+        field('Phone (optional)', dPhone, PHONE_HINT),
+        h('small', { class: 'muted' }, 'You can take deliveries after an admin approves your account.'),
+      ),
+    };
+    const nameLabel = h('label', { for: 'reg-name' });
     const regBtn = h('button', { class: 'primary block', type: 'submit' }, 'Create account');
+    let signupRole = 'customer';
+    function pickRole(role) {
+      signupRole = role;
+      for (const [k, set] of Object.entries(roleFields)) set.hidden = set.disabled = k !== role;
+      nameLabel.textContent = role === 'restaurant' ? 'Restaurant name' : 'Name';
+      rName.autocomplete = role === 'restaurant' ? 'organization' : 'name';
+    }
+    const roleChoice = h('fieldset', { class: 'plain' },
+      h('legend', {}, 'I am a'),
+      h('div', { class: 'segmented' },
+        [['customer', 'Customer'], ['restaurant', 'Restaurant owner'], ['rider', 'Rider']].map(([value, label]) =>
+          h('label', {}, h('input', { type: 'radio', name: 'reg-role', value, checked: value === 'customer', onchange: () => pickRole(value) }), h('span', {}, label)),
+        ),
+      ),
+    );
+    pickRole('customer');
+
+    /** Returns [path, body] for the chosen role, or null after telling the user what is missing. */
+    function signupRequest() {
+      const body = { email: rEmail.value.trim(), password: rPass.value, name: rName.value.trim() };
+      if (!body.name) return toast('Give a name.', true), null;
+      if (signupRole === 'rider') {
+        if (dPhone.value.trim()) body.phone = dPhone.value.trim();
+        return ['/api/auth/register/rider', body];
+      }
+      const restaurant = signupRole === 'restaurant';
+      const lat = optNum(restaurant ? oLat : rLat);
+      const lng = optNum(restaurant ? oLng : rLng);
+      if (lat === undefined || lng === undefined) return toast('Give your latitude and longitude.', true), null;
+      if (!restaurant) return ['/api/auth/register', { ...body, home_lat: lat, home_lng: lng }];
+      const prep = optNum(oPrep);
+      return ['/api/auth/register/restaurant', { ...body, lat, lng, ...(prep === undefined ? {} : { default_prep_minutes: prep }) }];
+    }
+
     const regForm = h(
       'form',
       {
@@ -425,13 +557,13 @@
         hidden: true,
         onsubmit: async (ev) => {
           ev.preventDefault();
-          const lat = optNum(rLat);
-          const lng = optNum(rLng);
-          if (lat === undefined || lng === undefined) return toast('Give your delivery latitude and longitude.', true);
-          const body = { email: rEmail.value.trim(), password: rPass.value, name: rName.value.trim(), home_lat: lat, home_lng: lng };
+          const request = signupRequest();
+          if (!request) return;
+          const [path, body] = request;
+          const approval = signupRole === 'customer' ? undefined : 'PENDING'; // the account starts pending
           regBtn.disabled = true;
           try {
-            signIn(await api('POST', '/api/auth/register', { body }), body.email);
+            signIn(await api('POST', path, { body }), body.email, approval);
           } catch {
             /* reported by api() */
           } finally {
@@ -440,28 +572,28 @@
         },
       },
       h('div', { class: 'stack' },
-        h('div', { class: 'field' }, h('label', { for: 'reg-name' }, 'Name'), rName),
-        h('div', { class: 'field' }, h('label', { for: 'reg-email' }, 'Email'), rEmail),
-        h('div', { class: 'field' }, h('label', { for: 'reg-password' }, 'Password'), rPass, h('small', { class: 'muted' }, '8 to 72 characters, with a letter and a digit.')),
-        h('div', { class: 'row2' },
-          h('div', { class: 'field' }, h('label', { for: 'reg-lat' }, 'Delivery latitude'), rLat),
-          h('div', { class: 'field' }, h('label', { for: 'reg-lng' }, 'Delivery longitude'), rLng),
-        ),
-        h('small', { class: 'muted' }, 'Orders are delivered here. The default is near the demo restaurants.'),
+        roleChoice,
+        h('div', { class: 'field' }, nameLabel, rName),
+        field('Email', rEmail),
+        field('Password', rPass, '8 to 72 characters, with a letter and a digit.'),
+        Object.values(roleFields),
         regBtn,
       ),
     );
 
     const tabLogin = h('button', { type: 'button', role: 'tab', id: 'tab-login', 'aria-selected': 'true', 'aria-controls': 'login-panel' }, 'Log in');
-    const tabReg = h('button', { type: 'button', role: 'tab', id: 'tab-register', 'aria-selected': 'false', 'aria-controls': 'register-panel' }, 'Create a customer account');
+    const tabReg = h('button', { type: 'button', role: 'tab', id: 'tab-register', 'aria-selected': 'false', 'aria-controls': 'register-panel', tabIndex: -1 }, 'Create an account');
     function showTab(register) {
       tabLogin.setAttribute('aria-selected', String(!register));
       tabReg.setAttribute('aria-selected', String(register));
+      tabLogin.tabIndex = register ? -1 : 0;
+      tabReg.tabIndex = register ? 0 : -1;
       loginForm.hidden = register;
       regForm.hidden = !register;
     }
     tabLogin.addEventListener('click', () => showTab(false));
     tabReg.addEventListener('click', () => showTab(true));
+    tabKeys([tabLogin, tabReg], (i) => showTab(i === 1));
 
     const loginForm = h(
       'form',
@@ -999,10 +1131,18 @@
     async function load() {
       const page = await api('GET', '/api/orders?size=50', { quiet: true });
       const items = page.items || [];
+      const blocked = approval.blocked();
       const active = items.filter((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED').length;
       tabOrders.textContent = 'Orders' + (active ? ' (' + active + ' active)' : '');
-      paint(items, () => (items.length ? h('div', { class: 'order-list' }, items.map(orderRow)) : empty('inbox', 'No orders yet', 'New orders appear here as customers place and pay them.')));
+      paint([blocked, items], () => {
+        if (items.length) return h('div', { class: 'order-list' }, items.map(orderRow));
+        return blocked
+          ? empty('clock', 'No orders yet', 'Orders can arrive only after an admin approves your restaurant.')
+          : empty('inbox', 'No orders yet', 'New orders appear here as customers place and pay them.');
+      });
     }
+
+    const approval = approvalWatch(ctx, 'You can manage your menu meanwhile. Customers cannot see your restaurant yet.', () => load().catch(() => {}));
 
     function prepInput(id) {
       if (!prep.has(id)) prep.set(id, h('input', { type: 'number', min: 0, max: 240, placeholder: 'prep min', 'aria-label': 'Prep minutes' }));
@@ -1068,11 +1208,13 @@
     tabOrders.addEventListener('keydown', onTabKey);
     tabMenu.addEventListener('keydown', onTabKey);
     view.append(
+      approval.banner,
       h('div', { class: 'tabs rest-tabs', role: 'tablist', 'aria-label': 'Restaurant sections' }, tabOrders, tabMenu),
       ordersPanel,
       menuPanel,
     );
     selectTab(sessionStorage.getItem('tl_rest_tab') || 'orders');
+    approval.start();
     ctx.poll(load, 3000);
   }
 
@@ -1135,6 +1277,7 @@
     const newName = h('input', { id: 'new-item-name', maxLength: 80, required: true });
     const newPrice = h('input', { id: 'new-item-price', type: 'number', step: '0.01', min: 0, required: true });
     const addBtn = h('button', { class: 'primary', type: 'submit' }, 'Add item');
+    const addError = errorLine();
     const addForm = h(
       'form',
       {
@@ -1142,15 +1285,16 @@
         onsubmit: async (ev) => {
           ev.preventDefault();
           addBtn.disabled = true;
+          addError.say();
           try {
-            await api('POST', base, { body: { name: newName.value.trim(), price: Number(newPrice.value) } });
+            await api('POST', base, { body: { name: newName.value.trim(), price: Number(newPrice.value) }, quiet: true });
             toast('Item added.');
             newName.value = '';
             newPrice.value = '';
             addDialog.close();
             await load();
-          } catch {
-            /* reported by api() */
+          } catch (e) {
+            addError.say(e.message);
           } finally {
             addBtn.disabled = false;
           }
@@ -1170,7 +1314,9 @@
         h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: () => addDialog.close() }, icon('x'))),
       h('p', { class: 'muted' }, 'New items are visible to customers right away.'),
       addForm,
+      addError,
     );
+    addDialog.addEventListener('close', () => addError.say());
     const openAdd = h('button', {
       class: 'primary sm', type: 'button', 'aria-haspopup': 'dialog',
       onclick: () => { addDialog.showModal(); newName.focus(); },
@@ -1203,6 +1349,7 @@
     const onlineBtn = h('button', { type: 'button' });
     const driveText = h('span', { class: 'muted' });
     const stopBtn = h('button', { type: 'button', hidden: true }, 'Stop driving');
+    const locateBtn = h('button', { type: 'button', class: 'sm', id: 'rider-locate' }, icon('pin'), 'Use my location');
     const offersBox = h('div', {}, skeleton());
     const ordersBox = h('div');
     const paintOffers = painter(offersBox);
@@ -1216,14 +1363,26 @@
     let riderDot = null;
     const orderDots = new Map();
 
+    const approval = approvalWatch(ctx, 'You cannot go online until then. This page updates on its own, so check back later.', () => applyGate());
+
+    /** Not approved blocks going online. Orders already assigned keep their tracking until they are done. */
+    function applyGate() {
+      const blocked = approval.blocked();
+      if (blocked && rs.online && !rs.orders.length) setOnline(false);
+      onlineBtn.disabled = blocked;
+      if (blocked) onlineBtn.setAttribute('aria-describedby', 'approval-banner');
+      else onlineBtn.removeAttribute('aria-describedby');
+    }
+
     view.append(
+      approval.banner,
       h(
         'div',
         { class: 'grid2' },
         h(
           'div',
           {},
-          h('div', { class: 'card' }, h('h2', {}, icon('scooter'), 'Rider'), h('div', { class: 'row' }, onlineBtn, h('span', { class: 'small muted' }, 'Position: ', posText)), h('div', { class: 'row', style: 'margin-top:8px' }, driveText, stopBtn), h('p', { class: 'muted small', style: 'margin-top:8px' }, 'Online means a location ping every 10 s (the server marks a silent rider offline after 60 s). Click the map to move the rider.')),
+          h('div', { class: 'card' }, h('h2', {}, icon('scooter'), 'Rider'), h('div', { class: 'row' }, onlineBtn, h('span', { class: 'small muted' }, 'Position: ', posText)), h('div', { class: 'row', style: 'margin-top:8px' }, locateBtn, driveText, stopBtn), h('p', { class: 'muted small', style: 'margin-top:8px' }, 'Online means a location ping every 10 s (the server marks a silent rider offline after 60 s). Click the map to move the rider, or use your device location (a phone is accurate; a laptop can be off by a few km).')),
           h('div', { class: 'card' }, h('h3', {}, icon('bell'), 'Offers'), offersBox),
           h('div', { class: 'card' }, h('h3', {}, icon('bag'), 'My orders'), ordersBox),
         ),
@@ -1237,7 +1396,7 @@
       map.on('click', (e) => {
         if (drive) return;
         setPos(e.latlng.lat, e.latlng.lng);
-        ping().catch(() => {});
+        if (!approval.blocked() || rs.orders.length) ping().catch(() => {});
       });
     }
 
@@ -1251,12 +1410,41 @@
 
     const ping = (quiet) => api('POST', '/api/riders/' + auth.actorId + '/location', { body: { lat: rs.lat, lng: rs.lng }, quiet });
 
-    function setOnline(on) {
-      rs.online = on;
-      save();
+    // Optional: move the rider to the device's real position. The demo start point stays the default so the
+    // seeded demo data keeps working; nothing is asked until the rider presses the button.
+    if (!navigator.geolocation) locateBtn.hidden = true;
+    locateBtn.addEventListener('click', () => {
+      if (drive) return toast('Stop driving first.', true);
+      locateBtn.disabled = true;
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          locateBtn.disabled = false;
+          if (!ctx.alive) return;
+          setPos(p.coords.latitude, p.coords.longitude);
+          if (map) map.setView([rs.lat, rs.lng], Math.max(map.getZoom(), 14));
+          if (rs.online) ping().catch(() => {});
+          toast('Moved to your location (accuracy about ' + Math.round(p.coords.accuracy) + ' m).');
+        },
+        (e) => {
+          locateBtn.disabled = false;
+          if (!ctx.alive) return;
+          toast(e.code === 1 ? 'Location permission was denied. Click the map to move the rider instead.'
+            : 'Could not get your location. Click the map to move the rider instead.', true);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+      );
+    });
+
+    function showOnline(on) {
       onlineBtn.textContent = on ? 'Online (click to go offline)' : 'Go online';
       onlineBtn.className = on ? 'primary' : '';
       onlineBtn.setAttribute('aria-pressed', String(on));
+    }
+
+    function setOnline(on) {
+      rs.online = on;
+      save();
+      showOnline(on);
       clearInterval(pingTimer);
       pingTimer = null;
       if (!on && drive) stopDrive('Stopped: you went offline.'); // BUG-017: an offline rider must stop pinging
@@ -1271,7 +1459,13 @@
     });
     onlineBtn.addEventListener('click', () => setOnline(!rs.online));
     setPos(rs.lat, rs.lng);
-    setOnline(rs.online);
+    showOnline(rs.online);
+    // A saved "online" resumes pinging only once the approval state is known.
+    approval.start().then(() => {
+      if (!ctx.alive) return;
+      applyGate();
+      if (rs.online) setOnline(true);
+    });
 
     // -- drive simulator: moves in steps, one location ping per step
     function driveTo(target, label) {
@@ -1298,6 +1492,11 @@
 
     // -- offers: polled every 2 s, 30 s countdown computed from expires_at
     async function loadOffers() {
+      if (approval.blocked()) {
+        countdowns = [];
+        paintOffers('blocked', () => empty('bell', 'No offers yet', 'Offers arrive after an admin approves your account.'));
+        return;
+      }
       const res = await api('GET', '/api/riders/' + auth.actorId + '/offers', { quiet: true });
       offers = res.offers || [];
       paintOffers(offers, () => {
@@ -1402,7 +1601,9 @@
       }
       rs.orders = keep;
       save();
-      if (ctx.alive) renderOrders();
+      if (!ctx.alive) return;
+      renderOrders();
+      applyGate(); // a suspended rider goes offline after the last assigned order
     }
     renderOrders();
     ctx.poll(loadActive, 3000);
@@ -1548,6 +1749,7 @@
     const starterBox = h('div', { class: 'starter-list' });
     const resultBox = h('div', { 'aria-live': 'polite' });
     const addRestBtn = h('button', { class: 'primary', type: 'submit' }, 'Add restaurant');
+    const restError = errorLine();
 
     function addStarterRow() {
       const n = h('input', { placeholder: 'Item name', 'aria-label': 'Starter item name', maxLength: 100 });
@@ -1562,11 +1764,12 @@
       {
         onsubmit: async (ev) => {
           ev.preventDefault();
+          restError.say();
           const menu_items = [];
           for (const row of starterBox.children) {
             const it = row._read();
             if (!it.name && it.price === '') continue; // an untouched row is ignored
-            if (!it.name || it.price === '') return toast('A starter item needs both a name and a price.', true);
+            if (!it.name || it.price === '') return restError.say('A starter item needs both a name and a price.');
             menu_items.push({ name: it.name, price: Number(it.price) });
           }
           const body = { email: f.email.value.trim(), password: f.password.value, name: f.name.value.trim(), lat: Number(f.lat.value), lng: Number(f.lng.value) };
@@ -1575,13 +1778,14 @@
           if (menu_items.length) body.menu_items = menu_items;
           addRestBtn.disabled = true;
           try {
-            const res = await api('POST', '/api/admin/restaurants', { body });
+            const res = await api('POST', '/api/admin/restaurants', { body, quiet: true });
             toast('Restaurant "' + res.name + '" added.');
             fill(resultBox, h('p', { class: 'ok-note' }, icon('check'), 'Created ', h('strong', {}, res.name), ' (', res.email, '). Restaurant id: ', h('code', {}, res.id)));
             restForm.reset();
             starterBox.replaceChildren();
-          } catch {
-            /* reported by api(); the form keeps its values */
+            refreshList('restaurants');
+          } catch (e) {
+            restError.say(e.message); // the form keeps its values
           } finally {
             addRestBtn.disabled = false;
           }
@@ -1598,10 +1802,11 @@
       h('h3', { style: 'margin-top:16px' }, 'Starter menu items (optional)'),
       starterBox,
       h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', type: 'button', onclick: addStarterRow }, '+ Add starter item'), addRestBtn),
+      restError,
       resultBox,
     );
 
-    // The form lives in a modal dialog opened from the page header, so the main admin action is visible at once.
+    // The form lives in a modal dialog opened from the Restaurants tab, next to the list it adds to.
     const restDialog = h(
       'dialog',
       { class: 'modal', 'aria-labelledby': 'ar-title' },
@@ -1611,17 +1816,135 @@
       h('p', { class: 'muted' }, 'Creates the restaurant login and, optionally, its first menu items.'),
       restForm,
     );
-    restDialog.addEventListener('close', () => resultBox.replaceChildren());
-    const openAddRest = h('button', {
-      class: 'primary', type: 'button', 'aria-haspopup': 'dialog',
-      onclick: () => { restDialog.showModal(); f.name.focus(); },
-    }, '+ Add restaurant');
+    restDialog.addEventListener('close', () => {
+      resultBox.replaceChildren();
+      restError.say();
+    });
+    const addRestButton = () =>
+      h('button', {
+        class: 'primary', type: 'button', 'aria-haspopup': 'dialog',
+        onclick: () => { restDialog.showModal(); f.name.focus(); },
+      }, '+ Add restaurant');
 
-    view.append(
-      h('div', { class: 'page-head with-action' },
-        h('div', {}, h('h1', {}, 'Operations'), h('p', {}, 'Dispatch health, surge, delays and payments. Refreshes every 3 s.')),
-        openAddRest),
-      restDialog,
+    // -- add rider (the account is approved at creation)
+    const d = {
+      name: h('input', { id: 'ad-name', maxLength: 100, required: true, autocomplete: 'off' }),
+      email: h('input', { id: 'ad-email', type: 'email', maxLength: 254, required: true, autocomplete: 'off' }),
+      password: h('input', { id: 'ad-password', type: 'password', required: true, minLength: 8, maxLength: 72, autocomplete: 'new-password' }),
+      phone: h('input', { id: 'ad-phone', type: 'tel', pattern: PHONE_PATTERN, title: PHONE_HINT, autocomplete: 'off' }),
+    };
+    const riderResult = h('div', { 'aria-live': 'polite' });
+    const addRiderBtn = h('button', { class: 'primary', type: 'submit' }, 'Add rider');
+    const riderError = errorLine();
+    const riderForm = h(
+      'form',
+      {
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          const body = { email: d.email.value.trim(), password: d.password.value, name: d.name.value.trim() };
+          if (d.phone.value.trim()) body.phone = d.phone.value.trim();
+          addRiderBtn.disabled = true;
+          riderError.say();
+          try {
+            const res = await api('POST', '/api/admin/riders', { body, quiet: true });
+            toast('Rider "' + res.name + '" added.');
+            fill(riderResult, h('p', { class: 'ok-note' }, icon('check'), 'Created ', h('strong', {}, res.name), ' (', res.email, ').'));
+            riderForm.reset();
+            refreshList('riders');
+          } catch (e) {
+            riderError.say(e.message); // the form keeps its values
+          } finally {
+            addRiderBtn.disabled = false;
+          }
+        },
+      },
+      h('div', { class: 'form-grid' },
+        h('div', { class: 'field' }, h('label', { for: 'ad-name' }, 'Rider name'), d.name),
+        h('div', { class: 'field' }, h('label', { for: 'ad-email' }, 'Login email'), d.email),
+        h('div', { class: 'field' }, h('label', { for: 'ad-password' }, 'Password'), d.password, h('small', { class: 'muted' }, '8 to 72 characters, with a letter and a digit.')),
+        h('div', { class: 'field' }, h('label', { for: 'ad-phone' }, 'Phone (optional)'), d.phone, h('small', { class: 'muted' }, PHONE_HINT)),
+      ),
+      h('div', { class: 'row', style: 'margin-top:16px' }, addRiderBtn),
+      riderError,
+      riderResult,
+    );
+    const riderDialog = h(
+      'dialog',
+      { class: 'modal', 'aria-labelledby': 'ad-title' },
+      h('div', { class: 'modal-head' },
+        h('h2', { id: 'ad-title' }, icon('bike'), 'Add rider'),
+        h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: () => riderDialog.close() }, icon('x'))),
+      h('p', { class: 'muted' }, 'Creates an approved rider login.'),
+      riderForm,
+    );
+    riderDialog.addEventListener('close', () => {
+      riderResult.replaceChildren();
+      riderError.say();
+    });
+    const addRiderButton = h('button', {
+      class: 'primary', type: 'button', 'aria-haspopup': 'dialog',
+      onclick: () => { riderDialog.showModal(); d.name.focus(); },
+    }, '+ Add rider');
+
+    // -- reject with a reason: one dialog for every list
+    let rejecting = null; // { item, done }
+    const reason = h('textarea', { id: 'rj-reason', maxLength: 200, rows: 3, required: true });
+    const rejectWho = h('p', { class: 'muted' });
+    const rejectBtn = h('button', { class: 'danger', type: 'submit' }, 'Reject account');
+    const rejectError = errorLine();
+    const rejectForm = h(
+      'form',
+      {
+        onsubmit: async (ev) => {
+          ev.preventDefault();
+          const text = reason.value.trim();
+          rejectError.say();
+          if (!text) return rejectError.say('Give a reason for the rejection.');
+          const { item, done } = rejecting;
+          rejectBtn.disabled = true;
+          try {
+            await api('POST', '/api/admin/approvals/' + encodeURIComponent(item.id) + '/reject', { body: { reason: text }, quiet: true });
+            toast(item.name + ' rejected.');
+            rejectDialog.close();
+            done(item.id);
+          } catch (e) {
+            rejectError.say(e.message); // the typed reason stays
+          } finally {
+            rejectBtn.disabled = false;
+          }
+        },
+      },
+      rejectWho,
+      rejectError,
+      h('div', { class: 'field' }, h('label', { for: 'rj-reason' }, 'Reason (shown to the account owner, up to 200 characters)'), reason),
+      h('div', { class: 'row', style: 'margin-top:12px' }, rejectBtn, h('button', { type: 'button', onclick: () => rejectDialog.close() }, 'Cancel')),
+    );
+    const rejectDialog = h(
+      'dialog',
+      { class: 'modal', 'aria-labelledby': 'rj-title' },
+      h('div', { class: 'modal-head' },
+        h('h2', { id: 'rj-title' }, icon('x'), 'Reject account'),
+        h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: () => rejectDialog.close() }, icon('x'))),
+      rejectForm,
+    );
+    function askReason(item, done) {
+      rejecting = { item, done };
+      reason.value = '';
+      rejectError.say();
+      rejectWho.textContent = item.name + ' (' + item.email + ')';
+      rejectDialog.showModal();
+      reason.focus();
+    }
+
+    // -- tabs: Operations plus one list per role
+    const lists = {
+      customers: userList('CUSTOMER', 'Customers', {}),
+      riders: userList('RIDER', 'Riders', { approvable: true, action: addRiderButton, onPending: (n) => showPending('riders', n), askReason }),
+      restaurants: userList('RESTAURANT', 'Restaurants', { approvable: true, action: addRestButton(), onPending: (n) => showPending('restaurants', n), askReason }),
+    };
+    // A wrapper keeps the card margins: the tab panel rule zeroes the margin of a direct child card.
+    const opsContent = h('div', {},
+      h('p', { class: 'muted' }, 'Dispatch health, surge, delays and payments. Refreshes every 3 s.'),
       h('div', { class: 'card', style: 'margin-bottom:16px' },
         h('h2', {}, icon('home'), 'Delivery radius'),
         h('p', { class: 'muted' }, 'Customers see and can order from restaurants within this straight-line distance.'),
@@ -1640,15 +1963,244 @@
         ordersBox,
       ),
     );
+    const tabs = [
+      { key: 'ops', label: 'Operations', content: opsContent },
+      { key: 'customers', label: 'Customers', content: lists.customers.el },
+      { key: 'riders', label: 'Riders', content: lists.riders.el },
+      { key: 'restaurants', label: 'Restaurants', content: lists.restaurants.el },
+    ];
+    for (const t of tabs) {
+      t.button = h('button', { type: 'button', role: 'tab', id: 'tab-admin-' + t.key, 'aria-controls': 'admin-' + t.key + '-panel', onclick: () => selectTab(t.key) }, t.label);
+      t.panel = h('div', { role: 'tabpanel', id: 'admin-' + t.key + '-panel', 'aria-labelledby': 'tab-admin-' + t.key }, t.content);
+    }
+    tabKeys(tabs.map((t) => t.button), (i) => selectTab(tabs[i].key));
+    let tab = null;
+    Object.values(lists).forEach((list) => ctx.onLeave(list.stop));
+
+    function showPending(key, n) {
+      const t = tabs.find((x) => x.key === key);
+      t.button.textContent = t.label + (n == null ? '' : ' (' + n + ' pending)');
+    }
+
+    const loadOps = () => Promise.allSettled([loadStats(), loadSurge(), loadDelays(), loadOrders()]);
+
+    function selectTab(key) {
+      tab = tabs.some((t) => t.key === key) ? key : 'ops';
+      for (const t of tabs) {
+        const on = t.key === tab;
+        t.button.setAttribute('aria-selected', String(on));
+        t.button.tabIndex = on ? 0 : -1;
+        t.panel.hidden = !on;
+      }
+      sessionStorage.setItem('tl_admin_tab', tab);
+      if (tab === 'ops') loadOps();
+      else lists[tab].load();
+    }
+
+    /** After something changed an account: the open list reloads, otherwise only its pending count. */
+    function refreshList(key) {
+      if (tab === key) lists[key].load();
+      else lists[key].loadPending().catch(() => {});
+    }
+
+    view.append(
+      h('div', { class: 'page-head' }, h('h1', {}, 'Admin')),
+      restDialog,
+      riderDialog,
+      rejectDialog,
+      h('div', { class: 'tabs admin-tabs', role: 'tablist', 'aria-label': 'Admin sections' }, tabs.map((t) => t.button)),
+      ...tabs.map((t) => t.panel),
+    );
     loadSteps().catch(() => {
       stepsNow.textContent = 'Could not load the current steps.';
     });
     loadRadius().catch(() => {
       radiusNow.textContent = 'Could not load the current radius.';
     });
-    ctx.poll(async () => {
-      await Promise.allSettled([loadStats(), loadSurge(), loadDelays(), loadOrders()]);
-    }, 3000);
+    selectTab(sessionStorage.getItem('tl_admin_tab') || 'ops');
+    ctx.poll(() => (tab === 'ops' ? loadOps() : null), 3000);
+    ctx.poll(() => Promise.allSettled(['customers', 'riders', 'restaurants'].map((key) => {
+      if (key === tab) return lists[key].load();
+      return lists[key].loadPending();
+    })), 10000);
+  }
+
+  // ---- admin: account lists (CR-003) -----------------------------------------------------------
+  const PAGE_SIZE = 20;
+
+  /** Search, status filter and a paged table of one role. opt: { approvable, action, onPending, askReason } */
+  function userList(role, title, opt) {
+    const noun = title.toLowerCase();
+    const state = { q: '', status: '', page: 0 };
+    const box = h('div', {}, skeleton());
+    const paint = painter(box);
+    let request = 0; // only the newest answer may render
+    let debounce = null;
+    let shown = null; // the query whose rows are on screen
+    let focusNext = null; // data-keys to try after the next paint; the search box if none is there
+    const stale = h('p', { class: 'stale-note', role: 'status' });
+
+    function restoreFocus() {
+      if (!focusNext) return;
+      const keys = focusNext;
+      focusNext = null;
+      const active = document.activeElement;
+      if (active && active !== document.body && !box.contains(active)) return; // the user moved on
+      const target = keys.map((k) => box.querySelector('[data-key="' + CSS.escape(k) + '"]:not(:disabled)')).find(Boolean);
+      (target || search).focus({ preventScroll: true });
+    }
+
+    const reset = () => {
+      state.page = 0;
+      load();
+    };
+    const search = h('input', {
+      type: 'search', id: 'q-' + noun, class: 'wide', placeholder: 'Name or email', maxLength: 100, autocomplete: 'off',
+      oninput: () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => {
+          state.q = search.value.trim();
+          reset();
+        }, 300);
+      },
+    });
+    const status = opt.approvable
+      ? h('select', { id: 'status-' + noun, onchange: () => { state.status = status.value; reset(); } },
+          [['', 'All'], ['PENDING', 'Pending'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']].map(([value, label]) => h('option', { value }, label)))
+      : null;
+
+    const params = (size, page) => new URLSearchParams({ role, page, size });
+
+    async function fetchPage() {
+      const p = params(PAGE_SIZE, state.page);
+      if (state.q) p.set('q', state.q);
+      if (state.status) p.set('status', state.status);
+      return api('GET', '/api/admin/users?' + p, { quiet: true });
+    }
+
+    async function load() {
+      const seq = ++request;
+      const query = JSON.stringify(state);
+      let res;
+      try {
+        res = await fetchPage();
+      } catch (e) {
+        if (seq !== request) return;
+        if (query === shown) { // a failed refresh keeps the rows already loaded
+          stale.textContent = 'Could not refresh, showing the last loaded list. ' + e.message;
+        } else {
+          shown = null;
+          stale.textContent = '';
+          paint(['error', e.message], () => empty('alert', 'Could not load ' + noun, e.message));
+        }
+        return;
+      }
+      if (seq !== request) return;
+      const items = res.items || [];
+      const total = res.total || 0;
+      if (!items.length && state.page > 0) { // the last row of the last page left the filter
+        state.page = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+        return load();
+      }
+      if (opt.onPending) opt.onPending(res.pending);
+      shown = query;
+      stale.textContent = '';
+      paint([state.page, total, items], () => render(items, total));
+      restoreFocus();
+    }
+
+    /** Keeps the pending count on the tab current while the list itself is not shown. */
+    async function loadPending() {
+      if (!opt.onPending) return;
+      const res = await api('GET', '/api/admin/users?' + params(1, 0), { quiet: true });
+      opt.onPending(res.pending);
+    }
+
+    /** After approve or reject: focus the row's remaining button, else the search box. */
+    function changed(id) {
+      focusNext = ['approve:' + id, 'reject:' + id];
+      paint.reset();
+      load();
+    }
+
+    async function approve(item, button) {
+      button.disabled = true;
+      try {
+        await api('POST', '/api/admin/approvals/' + encodeURIComponent(item.id) + '/approve');
+        toast(item.name + ' approved.');
+        changed(item.id);
+      } catch {
+        button.disabled = false;
+      }
+    }
+
+    const who = (u) => h('div', { class: 'who' }, h('strong', {}, u.name), h('span', { class: 'muted small' }, u.email));
+    const joined = (u) => (u.created_at ? new Date(u.created_at).toLocaleDateString() : '');
+    const place = (lat, lng) => (lat == null || lng == null ? 'not set' : Number(lat).toFixed(4) + ', ' + Number(lng).toFixed(4));
+    const approvalCell = (u) =>
+      h('div', {}, badge(u.approval_status || ''), u.approval_status === 'REJECTED' && u.rejection_reason ? h('div', { class: 'small muted reason' }, u.rejection_reason) : null);
+    const actions = (u) =>
+      h('span', { class: 'row' },
+        u.approval_status !== 'APPROVED'
+          ? h('button', { class: 'primary sm', type: 'button', 'data-key': 'approve:' + u.id, 'aria-label': 'Approve ' + u.name, onclick: (ev) => approve(u, ev.currentTarget) }, 'Approve')
+          : null,
+        u.approval_status !== 'REJECTED'
+          ? h('button', { class: 'danger sm', type: 'button', 'data-key': 'reject:' + u.id, 'aria-label': 'Reject ' + u.name, onclick: () => opt.askReason(u, changed) }, 'Reject')
+          : null,
+      );
+
+    const COLUMNS = {
+      CUSTOMER: [['Customer', who], ['Home location', (u) => place(u.home_lat, u.home_lng)], ['Joined', joined]],
+      RIDER: [
+        ['Rider', who],
+        ['Phone', (u) => u.phone || ''],
+        ['Status', approvalCell],
+        ['Online', (u) => h('span', { class: u.online ? 'good' : 'muted' }, u.online ? 'Online' : 'Offline')],
+        ['Load', (u) => u.active_load + ' / ' + u.capacity],
+        ['Joined', joined],
+        ['Actions', actions],
+      ],
+      RESTAURANT: [
+        ['Restaurant', who],
+        ['Status', approvalCell],
+        ['Menu items', (u) => u.menu_items],
+        ['Prep (min)', (u) => u.default_prep_minutes],
+        ['Location', (u) => place(u.lat, u.lng)],
+        ['Joined', joined],
+        ['Actions', actions],
+      ],
+    }[role];
+
+    function render(items, total) {
+      const go = (by) => () => {
+        box.querySelectorAll('.pager button').forEach((b) => (b.disabled = true)); // no double skip
+        focusNext = by > 0 ? ['next', 'prev'] : ['prev', 'next'];
+        state.page += by;
+        paint.reset();
+        load();
+      };
+      const first = state.page * PAGE_SIZE;
+      return [
+        items.length
+          ? table(COLUMNS.map((c) => c[0]), items.map((u) => COLUMNS.map((c) => c[1](u))))
+          : empty('user', 'No ' + noun + ' found', state.q || state.status ? 'Try another search or status.' : 'Accounts appear here once they exist.'),
+        items.length
+          ? h('div', { class: 'pager' },
+              h('button', { class: 'sm', type: 'button', 'data-key': 'prev', disabled: state.page === 0, onclick: go(-1) }, 'Prev'),
+              h('span', { class: 'muted small' }, first + 1 + '–' + (first + items.length) + ' of ' + total),
+              h('button', { class: 'sm', type: 'button', 'data-key': 'next', disabled: first + items.length >= total, onclick: go(1) }, 'Next'))
+          : null,
+      ];
+    }
+
+    const el = h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h2', {}, icon(role === 'RIDER' ? 'bike' : role === 'RESTAURANT' ? 'store' : 'user'), title), opt.action || null),
+      h('div', { class: 'filters' },
+        h('div', { class: 'field' }, h('label', { for: 'q-' + noun }, 'Search ' + noun), search),
+        status ? h('div', { class: 'field status-field' }, h('label', { for: 'status-' + noun }, 'Status'), status) : null),
+      stale,
+      box);
+    return { el, load, loadPending, stop: () => clearTimeout(debounce) };
   }
 
   route();

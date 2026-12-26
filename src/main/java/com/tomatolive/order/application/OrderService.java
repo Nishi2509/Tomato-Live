@@ -72,6 +72,9 @@ public class OrderService {
                                 ErrorCode.VALIDATION_FAILED,
                                 "No delivery location given and the customer has no saved location."));
         // A refusal rolls the transaction back, so the idempotency claim above is released too.
+        if (!restaurant.approved()) {
+            throw new ApiException(ErrorCode.RESTAURANT_NOT_APPROVED, "This restaurant is not accepting orders yet.");
+        }
         requireDeliverable(restaurant.location(), drop);
 
         List<PricingService.Priced> priced = pricing.price(cmd.restaurantId(), cmd.items());

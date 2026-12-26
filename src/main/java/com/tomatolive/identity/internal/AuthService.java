@@ -15,13 +15,15 @@ class AuthService {
     private static final String BAD_CREDENTIALS = "Invalid email or password.";
 
     private final AppUserRepository users;
+    private final ApprovalReads approvals;
     private final PasswordEncoder encoder;
     private final TokenIssuer tokens;
     // Verified against when the email is unknown, so response time doesn't reveal which emails exist.
     private final String dummyHash;
 
-    AuthService(AppUserRepository users, PasswordEncoder encoder, TokenIssuer tokens) {
+    AuthService(AppUserRepository users, ApprovalReads approvals, PasswordEncoder encoder, TokenIssuer tokens) {
         this.users = users;
+        this.approvals = approvals;
         this.encoder = encoder;
         this.tokens = tokens;
         this.dummyHash = encoder.encode("not-a-real-password");
@@ -45,6 +47,13 @@ class AuthService {
     MeResponse me(CurrentActor actor) {
         var user = users.findById(actor.id())
                 .orElseThrow(() -> new ApiException(ErrorCode.UNAUTHORIZED, "Authentication is required."));
-        return new MeResponse(user.getId(), user.getRole().name(), user.getEmail(), user.getDisplayName());
+        var approval = approvals.of(user.getId(), user.getRole());
+        return new MeResponse(
+                user.getId(),
+                user.getRole().name(),
+                user.getEmail(),
+                user.getDisplayName(),
+                approval.map(a -> a.status().name()).orElse(null),
+                approval.map(ApprovalReads.Approval::reason).orElse(null));
     }
 }

@@ -32,6 +32,8 @@ public class SecurityConfig {
     private static final String[] PUBLIC = {
         "/api/auth/login",
         "/api/auth/register",
+        "/api/auth/register/restaurant",
+        "/api/auth/register/rider",
         "/api/eval/**",
         "/api/payments/webhook",
         "/docs",

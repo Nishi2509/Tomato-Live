@@ -17,6 +17,7 @@ record RegisterRequest(
         @Size(max = 254)
         @Email
         @Pattern(regexp = Credentials.EMAIL_PATTERN, message = "must be a valid email address")
+        @Pattern(regexp = Credentials.NO_NUL, message = Credentials.NO_NUL_MESSAGE)
         String email,
 
         @NotBlank
@@ -24,7 +25,9 @@ record RegisterRequest(
         @Pattern(regexp = Credentials.PASSWORD_PATTERN, message = "must contain a letter and a digit")
         String password,
 
-        @NotBlank @Size(max = 100) String name,
+        @NotBlank @Size(max = 100) @Pattern(regexp = Credentials.NO_NUL, message = Credentials.NO_NUL_MESSAGE)
+        String name,
+
         @DecimalMin("-90") @DecimalMax("90") Double homeLat,
         @DecimalMin("-180") @DecimalMax("180") Double homeLng) {
 

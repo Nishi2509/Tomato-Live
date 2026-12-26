@@ -1,6 +1,7 @@
 package com.tomatolive.identity.internal;
 
 import com.tomatolive.shared.security.CurrentActor;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +33,22 @@ class AuthController {
     @ResponseStatus(HttpStatus.CREATED)
     LoginResponse register(@Valid @RequestBody RegisterRequest request) {
         return registration.registerCustomer(request);
+    }
+
+    /** Public sign-up of a restaurant; it is PENDING until the admin approves it (REQ-023). */
+    @PostMapping("/register/restaurant")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Sign up a restaurant (public, PENDING until approved)")
+    LoginResponse registerRestaurant(@Valid @RequestBody RegisterRestaurantRequest request) {
+        return registration.applyAsRestaurant(request);
+    }
+
+    /** Public sign-up of a rider; PENDING riders get no offers until approved (REQ-023). */
+    @PostMapping("/register/rider")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Sign up a rider (public, PENDING until approved)")
+    LoginResponse registerRider(@Valid @RequestBody RegisterRiderRequest request) {
+        return registration.applyAsRider(request);
     }
 
     @GetMapping("/me")

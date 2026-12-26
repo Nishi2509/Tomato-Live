@@ -334,7 +334,8 @@ def ui_menu_swap(browser):
     q = p.get_by_label('Quantity of Chicken Biryani')
     q.fill('150')
     expect(q).to_have_value('99')
-    expect(p.locator('.cartbar .total')).to_have_text('24651.00')
+    unit = float(p.locator('.menu-item').filter(has_text='Chicken Biryani').first.locator('.price').inner_text())
+    expect(p.locator('.cartbar .total')).to_have_text(f'{99 * unit:.2f}')
     q.fill('')
     q.press_sequentially('123')
     typed = q.input_value()
@@ -368,12 +369,14 @@ def ui_menu_swap(browser):
 
 def ui_admin_modal(browser):
     p = login(browser, 'admin')
-    btn = p.locator('.page-head').get_by_role('button', name='+ Add restaurant')
+    expect(p.locator('.page-head').get_by_role('button', name='+ Add restaurant')).to_have_count(0)
+    p.get_by_role('tab', name=re.compile(r'^Restaurants')).click()
+    btn = p.locator('#admin-restaurants-panel').get_by_role('button', name='+ Add restaurant')
     expect(btn).to_be_visible()
     expect(p.locator('#ar-name')).to_be_hidden()
     ensure(p.locator('.card').filter(has=p.locator('#ar-name')).count() == 0, 'a bottom add-restaurant card still exists')
     btn.click()
-    dlg = p.locator('dialog.modal')
+    dlg = p.locator('dialog.modal[open]')
     expect(dlg).to_be_visible()
     expect(p.locator('#ar-name')).to_be_focused()
     p.keyboard.type('Half typed')
@@ -394,12 +397,13 @@ def ui_admin_modal(browser):
 
 def ui_restaurant_modal(browser):
     p = login(browser, 'restaurant3')
+    p.get_by_role('tab', name=re.compile('^My menu')).click()
     btn = p.locator('.card-head').get_by_role('button', name='+ Add menu item')
     expect(btn).to_be_visible()
     expect(p.locator('#new-item-name')).to_be_hidden()
     ensure(p.locator('form.add-form:visible').count() == 0, 'bottom form still visible')
     btn.click()
-    dlg = p.locator('dialog.modal')
+    dlg = p.locator('dialog.modal[open]')
     expect(dlg).to_be_visible()
     expect(p.locator('#new-item-name')).to_be_focused()
     name = 'QA CR002 Dosa ' + uuid.uuid4().hex[:4]

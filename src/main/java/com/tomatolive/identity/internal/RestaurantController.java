@@ -2,6 +2,7 @@ package com.tomatolive.identity.internal;
 
 import com.tomatolive.identity.ActorDirectory;
 import com.tomatolive.settings.DeliverySettings;
+import com.tomatolive.shared.approval.ApprovalStatus;
 import com.tomatolive.shared.geo.GeoPoint;
 import com.tomatolive.shared.security.CurrentActor;
 import com.tomatolive.shared.security.Role;
@@ -31,14 +32,18 @@ class RestaurantController {
             summary = "List restaurants",
             description =
                     "A customer with a home location gets only the restaurants within the delivery radius,"
-                            + " closest first, each with distance_km, and filtered_by_distance true. Everyone else gets all restaurants by name.")
+                            + " closest first, each with distance_km, and filtered_by_distance true. Everyone else gets all restaurants by name."
+                            + " Restaurants awaiting approval or rejected are listed only for the admin, who also gets approval_status.")
     @GetMapping("/api/restaurants")
     @Transactional(readOnly = true)
     RestaurantListResponse list(CurrentActor actor) {
-        List<RestaurantProfile> all = restaurants.findAllByOrderByNameAscIdAsc();
+        boolean admin = actor.isAdmin();
+        List<RestaurantProfile> all = admin
+                ? restaurants.findAllByOrderByNameAscIdAsc()
+                : restaurants.findByApprovalStatusOrderByNameAscIdAsc(ApprovalStatus.APPROVED);
         Optional<GeoPoint> home = actor.is(Role.CUSTOMER) ? directory.customerHome(actor.id()) : Optional.empty();
         List<RestaurantSummary> items = home.map(h -> inRange(all, h))
-                .orElseGet(() -> all.stream().map(r -> summary(r, null)).toList());
+                .orElseGet(() -> all.stream().map(r -> summary(r, null, admin)).toList());
         // "none at all" must not read as "none near you", so an empty database is not reported as filtered
         return new RestaurantListResponse(items, home.isPresent() && !all.isEmpty());
     }
@@ -51,12 +56,18 @@ class RestaurantController {
                 .map(r -> new Ranged(r, home.distanceMetersTo(new GeoPoint(r.getLat(), r.getLng())) / 1000))
                 .filter(r -> r.km() <= limitKm)
                 .sorted(Comparator.comparingDouble(Ranged::km))
-                .map(r -> summary(r.restaurant(), Math.round(r.km() * 10) / 10.0))
+                .map(r -> summary(r.restaurant(), Math.round(r.km() * 10) / 10.0, false))
                 .toList();
     }
 
-    private static RestaurantSummary summary(RestaurantProfile r, Double distanceKm) {
+    private static RestaurantSummary summary(RestaurantProfile r, Double distanceKm, boolean withApproval) {
         return new RestaurantSummary(
-                r.getId(), r.getName(), r.getLat(), r.getLng(), r.getDefaultPrepMinutes(), distanceKm);
+                r.getId(),
+                r.getName(),
+                r.getLat(),
+                r.getLng(),
+                r.getDefaultPrepMinutes(),
+                distanceKm,
+                withApproval ? r.getApprovalStatus().name() : null);
     }
 }

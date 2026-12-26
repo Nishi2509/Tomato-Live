@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.tomatolive.rider.RiderAccounts;
 import com.tomatolive.shared.security.TokenIssuer;
 import com.tomatolive.shared.web.ApiException;
 import com.tomatolive.shared.web.ErrorCode;
@@ -28,7 +29,7 @@ class RegistrationServiceRaceTests {
         when(jdbc.queryForObject(anyString(), eq(Integer.class), any(Object[].class)))
                 .thenReturn(0);
         when(jdbc.update(anyString(), any(Object[].class))).thenThrow(new DuplicateKeyException("uq"));
-        var service = new RegistrationService(jdbc, encoder, mock(TokenIssuer.class));
+        var service = new RegistrationService(jdbc, encoder, mock(TokenIssuer.class), mock(RiderAccounts.class));
 
         assertThatThrownBy(() ->
                         service.registerCustomer(new RegisterRequest("a@example.com", "Passw0rd!x", "Ann", null, null)))

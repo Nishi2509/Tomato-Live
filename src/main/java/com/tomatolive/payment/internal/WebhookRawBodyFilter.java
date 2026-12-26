@@ -1,5 +1,7 @@
 package com.tomatolive.payment.internal;
 
+import com.tomatolive.shared.web.ErrorCode;
+import com.tomatolive.shared.web.Problems;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
@@ -19,7 +21,10 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The webhook signature covers the exact raw bytes. A sender that omits Content-Type (plain {@code curl -d}
@@ -33,6 +38,12 @@ final class WebhookRawBodyFilter extends OncePerRequestFilter {
     static final String PATH = "/api/payments/webhook";
     private static final int MAX_BYTES = 64 * 1024;
 
+    private final JsonMapper mapper;
+
+    WebhookRawBodyFilter(JsonMapper mapper) {
+        this.mapper = mapper;
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !PATH.equals(request.getRequestURI()) || !"POST".equalsIgnoreCase(request.getMethod());
@@ -42,15 +53,25 @@ final class WebhookRawBodyFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         if (request.getContentLengthLong() > MAX_BYTES) {
-            response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+            tooLarge(request, response);
             return;
         }
         byte[] body = request.getInputStream().readNBytes(MAX_BYTES + 1);
         if (body.length > MAX_BYTES) {
-            response.sendError(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
+            tooLarge(request, response);
             return;
         }
         chain.doFilter(new RawJsonRequest(request, body), response);
+    }
+
+    /** BUG-019: answer in the common Problem Details format instead of the servlet container's error page. */
+    private void tooLarge(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        ProblemDetail pd = Problems.of(
+                ErrorCode.PAYLOAD_TOO_LARGE, "Webhook body exceeds " + (MAX_BYTES / 1024) + " KB.", request);
+        response.setStatus(pd.getStatus());
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        mapper.writeValue(response.getOutputStream(), Problems.toMap(pd));
     }
 
     private static final class RawJsonRequest extends HttpServletRequestWrapper {
@@ -148,8 +169,9 @@ final class WebhookRawBodyFilter extends OncePerRequestFilter {
     @Configuration(proxyBeanMethods = false)
     static class Registration {
         @Bean
-        FilterRegistrationBean<WebhookRawBodyFilter> webhookRawBodyFilter() {
-            FilterRegistrationBean<WebhookRawBodyFilter> reg = new FilterRegistrationBean<>(new WebhookRawBodyFilter());
+        FilterRegistrationBean<WebhookRawBodyFilter> webhookRawBodyFilter(JsonMapper mapper) {
+            FilterRegistrationBean<WebhookRawBodyFilter> reg =
+                    new FilterRegistrationBean<>(new WebhookRawBodyFilter(mapper));
             reg.addUrlPatterns(PATH);
             reg.setOrder(Ordered.HIGHEST_PRECEDENCE);
             return reg;

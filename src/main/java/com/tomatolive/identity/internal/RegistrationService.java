@@ -1,5 +1,7 @@
 package com.tomatolive.identity.internal;
 
+import com.tomatolive.rider.RiderAccounts;
+import com.tomatolive.shared.approval.ApprovalStatus;
 import com.tomatolive.shared.geo.Geohash;
 import com.tomatolive.shared.security.Role;
 import com.tomatolive.shared.security.TokenIssuer;
@@ -13,17 +15,21 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Credentialed account creation: public customer sign-up and admin-registered restaurants. */
+/** Credentialed account creation: public sign-up of every non-admin role, and admin-registered accounts. */
 @Service
 class RegistrationService {
+
+    static final int DEFAULT_RIDER_CAPACITY = 2;
 
     private static final String DUPLICATE = "An account with this email already exists.";
 
     private final JdbcTemplate jdbc;
     private final PasswordEncoder encoder;
     private final TokenIssuer tokens;
+    private final RiderAccounts riders;
 
-    RegistrationService(JdbcTemplate jdbc, PasswordEncoder encoder, TokenIssuer tokens) {
+    RegistrationService(JdbcTemplate jdbc, PasswordEncoder encoder, TokenIssuer tokens, RiderAccounts riders) {
+        this.riders = riders;
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.tokens = tokens;
@@ -39,25 +45,41 @@ class RegistrationService {
                 id,
                 request.homeLat(),
                 request.homeLng());
-        return new LoginResponse(
-                tokens.issue(id, Role.CUSTOMER), "Bearer", tokens.defaultTtl().toSeconds(), Role.CUSTOMER.name(), id);
+        return signedIn(id, Role.CUSTOMER);
+    }
+
+    @Transactional
+    LoginResponse applyAsRestaurant(RegisterRestaurantRequest request) {
+        Credentials.requireBcryptSafe(request.password());
+        UUID id = insertUser(request.email(), request.password(), Role.RESTAURANT, request.name());
+        insertRestaurant(
+                id, request.name(), request.lat(), request.lng(), request.defaultPrepMinutes(), ApprovalStatus.PENDING);
+        return signedIn(id, Role.RESTAURANT);
+    }
+
+    @Transactional
+    LoginResponse applyAsRider(RegisterRiderRequest request) {
+        return signedIn(createRider(request, ApprovalStatus.PENDING), Role.RIDER);
+    }
+
+    /** Admin-added riders need no approval (REQ-025). */
+    @Transactional
+    AdminAccountResponse registerRider(RegisterRiderRequest request) {
+        UUID id = createRider(request, ApprovalStatus.APPROVED);
+        return new AdminAccountResponse(id, request.name(), request.email());
     }
 
     @Transactional
     AdminRestaurantResponse registerRestaurant(AdminRestaurantRequest request) {
         Credentials.requireBcryptSafe(request.password());
         UUID id = insertUser(request.email(), request.password(), Role.RESTAURANT, request.name());
-        int prep = request.defaultPrepMinutes() != null
-                ? request.defaultPrepMinutes()
-                : AdminRestaurantRequest.DEFAULT_PREP_MINUTES;
-        jdbc.update(
-                "INSERT INTO restaurant (id, name, lat, lng, cell, default_prep_minutes) VALUES (?, ?, ?, ?, ?, ?)",
+        insertRestaurant(
                 id,
                 request.name(),
                 request.lat(),
                 request.lng(),
-                Geohash.cell(request.lat(), request.lng()),
-                prep);
+                request.defaultPrepMinutes(),
+                ApprovalStatus.APPROVED);
         List<AdminRestaurantRequest.Item> items = request.menuItems() == null ? List.of() : request.menuItems();
         if (!items.isEmpty()) {
             jdbc.batchUpdate(
@@ -72,6 +94,32 @@ class RegistrationService {
                     });
         }
         return new AdminRestaurantResponse(id, request.name(), request.email());
+    }
+
+    private UUID createRider(RegisterRiderRequest request, ApprovalStatus status) {
+        Credentials.requireBcryptSafe(request.password());
+        UUID id = insertUser(request.email(), request.password(), Role.RIDER, request.name());
+        riders.create(id, DEFAULT_RIDER_CAPACITY, request.phone(), status);
+        return id;
+    }
+
+    private void insertRestaurant(
+            UUID id, String name, double lat, double lng, Integer prepMinutes, ApprovalStatus status) {
+        jdbc.update(
+                "INSERT INTO restaurant (id, name, lat, lng, cell, default_prep_minutes, approval_status)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id,
+                name,
+                lat,
+                lng,
+                Geohash.cell(lat, lng),
+                prepMinutes != null ? prepMinutes : AdminRestaurantRequest.DEFAULT_PREP_MINUTES,
+                status.name());
+    }
+
+    private LoginResponse signedIn(UUID id, Role role) {
+        return new LoginResponse(
+                tokens.issue(id, role), "Bearer", tokens.defaultTtl().toSeconds(), role.name(), id);
     }
 
     private UUID insertUser(String email, String password, Role role, String displayName) {

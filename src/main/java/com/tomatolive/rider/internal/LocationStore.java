@@ -9,7 +9,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -153,6 +155,25 @@ class LocationStore implements RiderLocator {
                 Instant.ofEpochMilli(Long.parseLong((String) h.get("ts"))),
                 Instant.ofEpochMilli(seen),
                 isOnline(seen, clock.millis())));
+    }
+
+    @Override
+    public Set<UUID> online(Collection<UUID> riderIds) {
+        if (riderIds.isEmpty()) {
+            return Set.of();
+        }
+        List<UUID> ids = List.copyOf(riderIds);
+        List<Double> seen = redis.opsForZSet()
+                .score(PRESENCE, ids.stream().map(UUID::toString).toArray());
+        long now = clock.millis();
+        Set<UUID> online = new HashSet<>();
+        for (int i = 0; seen != null && i < ids.size(); i++) {
+            Double score = seen.get(i);
+            if (score != null && isOnline(score.longValue(), now)) {
+                online.add(ids.get(i));
+            }
+        }
+        return online;
     }
 
     boolean isOnline(long lastSeenMs, long nowMs) {

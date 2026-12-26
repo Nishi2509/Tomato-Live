@@ -196,4 +196,15 @@ class EvalActorsIntegrationTests extends IntegrationTest {
         assertThat(res.statusCode()).isEqualTo(200);
         assertThat(ms).as("100 riders + 50 restaurants + 100 customers").isLessThan(3000);
     }
+
+    @Test
+    void evalActorsNeedNoApproval() {
+        create(body(2, 2, 0)).then().statusCode(200);
+        for (String table : List.of("rider", "restaurant")) {
+            assertThat(jdbc.sql("SELECT count(*) FROM " + table + " WHERE approval_status <> 'APPROVED'")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
+        }
+    }
 }

@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public interface RiderCapacity {
 
-    /** pending_offers + 1, only while active_load + pending_offers < capacity. */
+    /** pending_offers + 1, only for an APPROVED rider with active_load + pending_offers < capacity (REQ-023). */
     boolean reserve(UUID riderId);
 
     /** An accepted offer: pending_offers - 1 and active_load + 1 (requires a pending offer). */
@@ -23,6 +23,6 @@ public interface RiderCapacity {
     /** A delivered or cancelled order: active_load - 1 (requires one). */
     boolean releaseActive(UUID riderId);
 
-    /** Free slots (capacity - active_load - pending_offers) of those riders that have at least one. */
+    /** Free slots (capacity - active_load - pending_offers) of those APPROVED riders that have at least one. */
     Map<UUID, Integer> freeSlots(Collection<UUID> riderIds);
 }

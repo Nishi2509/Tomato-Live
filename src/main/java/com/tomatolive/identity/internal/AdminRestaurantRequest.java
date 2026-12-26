@@ -22,6 +22,7 @@ record AdminRestaurantRequest(
         @Size(max = 254)
         @Email
         @Pattern(regexp = Credentials.EMAIL_PATTERN, message = "must be a valid email address")
+        @Pattern(regexp = Credentials.NO_NUL, message = Credentials.NO_NUL_MESSAGE)
         String email,
 
         @NotBlank
@@ -29,7 +30,9 @@ record AdminRestaurantRequest(
         @Pattern(regexp = Credentials.PASSWORD_PATTERN, message = "must contain a letter and a digit")
         String password,
 
-        @NotBlank @Size(max = 100) String name,
+        @NotBlank @Size(max = 100) @Pattern(regexp = Credentials.NO_NUL, message = Credentials.NO_NUL_MESSAGE)
+        String name,
+
         @NotNull @DecimalMin("-85.05") @DecimalMax("85.05") Double lat,
         @NotNull @DecimalMin("-180") @DecimalMax("180") Double lng,
         @Min(1) @Max(120) Integer defaultPrepMinutes,
@@ -43,7 +46,8 @@ record AdminRestaurantRequest(
     }
 
     record Item(
-            @NotBlank @Size(max = 100) String name,
+            @NotBlank @Size(max = 100) @Pattern(regexp = Credentials.NO_NUL, message = Credentials.NO_NUL_MESSAGE)
+            String name,
 
             @NotNull @Positive @DecimalMax("100000") @Digits(integer = 6, fraction = 2)
             BigDecimal price) {

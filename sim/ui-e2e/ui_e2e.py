@@ -10,6 +10,8 @@ import argparse, json, os, re, secrets, sys, time, traceback
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
+sys.stdout.reconfigure(encoding='utf-8')  # the Windows console codec cannot print every UI string
+
 ap = argparse.ArgumentParser()
 ap.add_argument('--base', default=os.environ.get('BASE_URL', 'http://localhost:8081'))
 ap.add_argument('--out', required=True)
@@ -149,6 +151,13 @@ def place_order(page, restaurant, items):
     page.locator('.item-list').wait_for()
     return oid
 
+def rest_tab(page, name):
+    """The restaurant view shows either Orders or My menu."""
+    page.get_by_role('tab', name=re.compile('^' + name)).click()
+
+def price(page, item):
+    return float(page.locator('.menu-item').filter(has_text=item).first.locator('.price').inner_text())
+
 def row(page, oid):
     return page.locator('.order-row').filter(has_text='Order ' + oid[:8])
 
@@ -199,7 +208,7 @@ with sync_playwright() as pw:
     check('anonymous', 'page loads without console errors', t_load, anon)
 
     def t_tabs():
-        anon.get_by_role('tab', name='Create a customer account').click()
+        anon.get_by_role('tab', name='Create an account').click()
         expect(anon.locator('#register-panel')).to_be_visible()
         expect(anon.locator('#login-panel')).to_be_hidden()
         expect(anon.locator('#reg-lat')).to_have_value('12.9616')
@@ -228,7 +237,7 @@ with sync_playwright() as pw:
     def t_a11y():
         open_app(anon)
         seq = []
-        for _ in range(9):
+        for _ in range(8):  # the unselected login tab is reached with the arrow keys
             anon.keyboard.press('Tab')
             seq.append(anon.evaluate("""() => { const e = document.activeElement; const s = getComputedStyle(e);
               return {n: e.id || (e.innerText || e.tagName).split('\\n')[0], o: s.outlineStyle + ' ' + s.outlineWidth}; }"""))
@@ -240,17 +249,19 @@ with sync_playwright() as pw:
         anon.locator('#tab-login').focus()
         anon.keyboard.press('ArrowRight')
         NOTES['tab_arrow_keys'] = anon.evaluate('document.activeElement.id')
+        ensure(NOTES['tab_arrow_keys'] == 'tab-register', NOTES['tab_arrow_keys'])
+        anon.keyboard.press('ArrowLeft')  # back to the log-in panel
         anon.locator('#login-email').fill('customer1@tomato.test')
         anon.locator('#login-password').fill(DEMO_PW)
         anon.keyboard.press('Enter')
         expect(anon.locator('#who')).to_contain_text('(customer)')
         logout(anon)
-        return 'visible focus ring on all 9 stops, all inputs labelled, Enter submits'
+        return 'visible focus ring on all 8 stops, all inputs labelled, Enter submits'
     check('a11y', 'keyboard focus, labels, keyboard login', t_a11y, anon)
 
     # ------------------------------------------------------------------ customer sign-up
     cust = new_page(browser, 'customer', **VP)
-    regtab = lambda p: (open_app(p), p.get_by_role('tab', name='Create a customer account').click())
+    regtab = lambda p: (open_app(p), p.get_by_role('tab', name='Create an account').click())
 
     def fill_reg(p, email, password, name=f'QA UI {STAMP}'):
         p.locator('#reg-name').fill(name)
@@ -337,8 +348,9 @@ with sync_playwright() as pw:
         shown = q.input_value()
         NOTES['qty_over_max'] = {'shown': shown, 'total': total}
         q.fill('2')
-        expect(cust.locator('.cartbar .total')).to_have_text('498.00')
-        return f'negative ignored; typed 150 shows "{shown}" with cart total {total} (99 cap = 24651.00)'
+        unit = price(cust, 'Chicken Biryani')
+        expect(cust.locator('.cartbar .total')).to_have_text(f'{2 * unit:.2f}')
+        return f'negative ignored; typed 150 shows "{shown}" with cart total {total} (99 cap = {99 * unit:.2f})'
     check('customer', 'quantity limits and cart total', t_qty, cust)
 
     def t_bad_id():
@@ -373,7 +385,8 @@ with sync_playwright() as pw:
         rest.get_by_text('Orders of my restaurant').wait_for()
         rest.get_by_text('Chicken Biryani').first.wait_for()
         login(rest2, 'restaurant2@tomato.test', DEMO_PW, 'restaurant')
-        rest2.get_by_text('Margherita Pizza').first.wait_for()
+        rest_tab(rest2, 'My menu')  # restaurant2 may have no orders, so check its menu
+        rest2.locator('.menu-item').filter(has_text='Margherita Pizza').wait_for()
     check('restaurant', 'login (demo card and form)', t_rest_login, rest)
 
     def t_rider_login():
@@ -408,12 +421,15 @@ with sync_playwright() as pw:
 
     def t_place():
         O['t0'] = time.time()
+        customer_home(cust)
+        open_menu(cust, 'Demo Biryani House')
+        total = f"{2 * price(cust, 'Chicken Biryani') + price(cust, 'Raita'):.2f}"
         O['a'] = place_order(cust, 'Demo Biryani House', [('Chicken Biryani', 2), ('Raita', 1)])
         expect(cust.locator('#view h2').filter(has_text=O['a'][:8])).to_contain_text('PLACED')
-        expect(cust.locator('#view')).to_contain_text('Total 547.00')
+        expect(cust.locator('#view')).to_contain_text('Total ' + total)
         expect(cust.get_by_text('Live stream:')).to_contain_text('live')
         cust.locator('.leaflet-tile-loaded').first.wait_for()
-        return f'order {O["a"][:8]} PLACED, total 547.00, SSE live, map tiles loaded'
+        return f'order {O["a"][:8]} PLACED, total {total}, SSE live, map tiles loaded'
     check('cross-role', '1 customer places order', t_place, cust)
 
     def t_rest_sees():
@@ -589,6 +605,7 @@ with sync_playwright() as pw:
         return p.locator('.menu-item').filter(has_text=name)
 
     def t_menu_add():
+        rest_tab(rest, 'My menu')
         rest.get_by_role('button', name='+ Add menu item').click()
         rest.locator('#new-item-name').fill(ITEM_NAME)
         rest.locator('#new-item-price').fill('75.50')
@@ -601,6 +618,7 @@ with sync_playwright() as pw:
     check('restaurant', 'My menu: add item (visible to customer)', t_menu_add, rest)
 
     def t_menu_edit():
+        rest_tab(rest, 'My menu')
         menurow(rest, ITEM_NAME).get_by_role('button', name='Edit').click()
         rest.get_by_label(f'Price of {ITEM_NAME}').fill('-1')
         rest.get_by_role('button', name='Save').click()
@@ -615,6 +633,7 @@ with sync_playwright() as pw:
     check('restaurant', 'My menu: inline price edit and validation', t_menu_edit, rest)
 
     def t_menu_hide():
+        rest_tab(rest, 'My menu')
         cust2.get_by_role('button', name=f'Add one {ITEM_NAME}').click()  # stale cart on purpose
         rest.get_by_role('button', name=f'Hide {ITEM_NAME}').click()
         toast(rest, 'Item hidden')
@@ -629,15 +648,19 @@ with sync_playwright() as pw:
     check('restaurant', 'Hide removes item from customer menu and rejects stale cart', t_menu_hide, rest)
 
     def t_menu_show():
+        rest_tab(rest, 'My menu')
         rest.get_by_role('button', name=f'Show {ITEM_NAME}').click()
         toast(rest, 'visible again')
         open_menu(cust2, 'Demo Biryani House')
         expect(menurow(cust2, ITEM_NAME)).to_have_count(1)
         rest.get_by_role('button', name=f'Hide {ITEM_NAME}').click()  # leave the demo menu clean
         expect(menurow(rest, ITEM_NAME)).to_contain_text('Hidden from customers')
+        rest_tab(rest, 'Orders')
     check('restaurant', 'Show brings item back (left hidden afterwards)', t_menu_show, rest)
 
     def t_rest_iso():
+        rest_tab(rest2, 'My menu')
+        menurow(rest2, 'Margherita Pizza').wait_for()
         ensure(menurow(rest2, ITEM_NAME).count() == 0 and menurow(rest2, 'Chicken Biryani').count() == 0, 'sees other menu')
         rid1 = rest.evaluate("JSON.parse(sessionStorage.getItem('tl_auth')).actorId")
         r1 = api(rest2, 'GET', f'/api/restaurants/{rid1}/menu/items')
@@ -736,7 +759,8 @@ with sync_playwright() as pw:
 
     # ------------------------------------------------------------------ admin
     def t_add_bad():
-        admin.get_by_role('button', name='+ Add restaurant').click()
+        admin.get_by_role('tab', name=re.compile(r'^Restaurants')).click()
+        admin.locator('#admin-restaurants-panel').get_by_role('button', name='+ Add restaurant').click()
         admin.locator('#ar-name').fill(REST_NAME)
         admin.locator('#ar-email').fill('restaurant1@tomato.test')
         admin.locator('#ar-password').fill(NEW_PW)
@@ -745,10 +769,13 @@ with sync_playwright() as pw:
         admin.get_by_role('button', name='+ Add starter item').click()
         admin.get_by_label('Starter item name').fill(ITEM_NAME)
         admin.get_by_role('button', name='Add restaurant', exact=True).click()
-        a = toast(admin, 'both a name and a price')
+        err = admin.locator('dialog[open] .form-error')
+        expect(err).to_contain_text('both a name and a price')
+        a = err.inner_text()
         admin.get_by_label('Starter item price').fill('120')
         admin.get_by_role('button', name='Add restaurant', exact=True).click()
-        b = toast(admin, 'already|exist|conflict|duplicate|taken|registered')
+        expect(err).to_contain_text(re.compile('already|exist|conflict|duplicate|taken|registered', re.I))
+        b = err.inner_text()
         admin.wait_for_timeout(3500)
         ensure(admin.locator('#ar-name').input_value() == REST_NAME, 'form wiped by refresh')
         return f'{a} | {b} | typed values survive the 3 s refresh'
@@ -767,12 +794,15 @@ with sync_playwright() as pw:
 
     def t_newrest():
         login(newrest, REST_EMAIL, NEW_PW, 'restaurant')
+        rest_tab(newrest, 'My menu')
         expect(menurow(newrest, ITEM_NAME)).to_contain_text('120.00')
+        rest_tab(newrest, 'Orders')
         newrest.get_by_text('No orders yet').wait_for()
         shot(newrest, '20-new-restaurant')
     check('admin', 'new restaurant can log in and has its menu', t_newrest, newrest)
 
     def t_admin_pay_cancel():
+        admin.get_by_role('tab', name='Operations').click()  # the add-restaurant steps left the Restaurants tab open
         go_online(rider)
         O['c'] = place_order(cust, REST_NAME, [(ITEM_NAME, 1)])
         oid = O['c']
@@ -828,7 +858,7 @@ with sync_playwright() as pw:
 
     def t_mobile():
         open_app(mob); fits(mob, 'login'); shot(mob, '22-mobile-login')
-        mob.get_by_role('tab', name='Create a customer account').click(); fits(mob, 'register')
+        mob.get_by_role('tab', name='Create an account').click(); fits(mob, 'register')
         shot(mob, '23-mobile-register')
         login(mob, NEW_EMAIL, NEW_PW, 'customer')
         mob.locator('.order-row').first.wait_for(); fits(mob, 'home'); shot(mob, '24-mobile-home', full=False)

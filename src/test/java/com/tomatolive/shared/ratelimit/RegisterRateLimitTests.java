@@ -19,10 +19,14 @@ class RegisterRateLimitTests extends RateLimitIntegrationBase {
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpResponse<String> register() throws Exception {
-        String body =
-                "{\"email\":\"rl-" + UUID.randomUUID() + "@example.com\",\"password\":\"Passw0rd!x\",\"name\":\"RL\"}";
+        return register("");
+    }
+
+    private HttpResponse<String> register(String suffix) throws Exception {
+        String body = "{\"email\":\"rl-" + UUID.randomUUID()
+                + "@example.com\",\"password\":\"Passw0rd!x\",\"name\":\"RL\",\"lat\":12.9,\"lng\":77.6}";
         return http.send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/register"))
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/register" + suffix))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build(),
@@ -31,6 +35,7 @@ class RegisterRateLimitTests extends RateLimitIntegrationBase {
 
     @Test
     void sixthSignUpFromOneIpIs429Problem() throws Exception {
+        NOW.addAndGet(120_000); // a full bucket, whichever test ran first
         for (int i = 0; i < 5; i++) {
             assertThat(register().statusCode()).as("request %d", i).isEqualTo(201);
         }
@@ -39,5 +44,15 @@ class RegisterRateLimitTests extends RateLimitIntegrationBase {
         assertThat(limited.headers().firstValue("Content-Type").orElse("")).startsWith("application/problem+json");
         assertThat(limited.headers().firstValue("Retry-After")).isPresent();
         assertThat(limited.body()).contains("rate-limited");
+    }
+
+    @Test
+    void restaurantAndRiderSignUpShareTheCustomerSignUpLimit() throws Exception {
+        NOW.addAndGet(120_000);
+        for (String suffix : new String[] {"/restaurant", "/rider", "/restaurant", "/rider", ""}) {
+            assertThat(register(suffix).statusCode()).as("sign-up %s", suffix).isEqualTo(201);
+        }
+        assertThat(register("/rider").statusCode()).isEqualTo(429);
+        assertThat(register("/restaurant").statusCode()).isEqualTo(429);
     }
 }

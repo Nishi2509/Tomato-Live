@@ -19,16 +19,19 @@ public enum ErrorCode {
     METHOD_NOT_ALLOWED("method-not-allowed", HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
     NOT_ACCEPTABLE("not-acceptable", HttpStatus.NOT_ACCEPTABLE, "Not acceptable"),
     CONFLICT("conflict", HttpStatus.CONFLICT, "Conflict"),
+    NOT_APPROVABLE("not-approvable", HttpStatus.CONFLICT, "Account needs no approval"),
     ILLEGAL_TRANSITION("illegal-transition", HttpStatus.CONFLICT, "Illegal order transition"),
     PAYMENT_REQUIRED("payment-required", HttpStatus.CONFLICT, "Payment required before acceptance"),
     CONCURRENT_CHANGE("concurrent-change", HttpStatus.CONFLICT, "Order changed concurrently"),
     DUPLICATE_EVENT("duplicate-event", HttpStatus.CONFLICT, "Duplicate event"),
     OFFER_UNAVAILABLE("offer-unavailable", HttpStatus.CONFLICT, "Offer no longer available"),
     OFFER_EXPIRED("offer-expired", HttpStatus.GONE, "Offer expired"),
+    PAYLOAD_TOO_LARGE("payload-too-large", HttpStatus.CONTENT_TOO_LARGE, "Payload too large"),
     UNSUPPORTED_MEDIA_TYPE("unsupported-media-type", HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
     UNPROCESSABLE("unprocessable", HttpStatus.UNPROCESSABLE_CONTENT, "Unprocessable request"),
     IDEMPOTENCY_KEY_REUSED("idempotency-key-reused", HttpStatus.UNPROCESSABLE_CONTENT, "Idempotency-Key reused"),
     OUT_OF_DELIVERY_RANGE("out-of-delivery-range", HttpStatus.UNPROCESSABLE_CONTENT, "Outside the delivery range"),
+    RESTAURANT_NOT_APPROVED("restaurant-not-approved", HttpStatus.UNPROCESSABLE_CONTENT, "Restaurant not approved"),
     AMOUNT_MISMATCH("amount-mismatch", HttpStatus.UNPROCESSABLE_CONTENT, "Amount mismatch"),
     RATE_LIMITED("rate-limited", HttpStatus.TOO_MANY_REQUESTS, "Too many requests"),
     INTERNAL_ERROR("internal-error", HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error"),
@@ -66,6 +69,7 @@ public enum ErrorCode {
             case 405 -> METHOD_NOT_ALLOWED;
             case 406 -> NOT_ACCEPTABLE;
             case 409 -> CONFLICT;
+            case 413 -> PAYLOAD_TOO_LARGE;
             case 415 -> UNSUPPORTED_MEDIA_TYPE;
             case 422 -> UNPROCESSABLE;
             case 429 -> RATE_LIMITED;

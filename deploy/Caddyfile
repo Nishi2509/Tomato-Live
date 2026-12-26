@@ -41,9 +41,18 @@
 		}
 	}
 
+	# BUG-020: tell browsers to use HTTPS only (one year). No includeSubDomains/preload: the domain is shared DuckDNS.
+	header Strict-Transport-Security "max-age=31536000"
+
 	# The webhook body is capped at 64 KB in the app; refuse anything above 1 MB at the edge first.
 	request_body /api/payments/webhook {
 		max_size 1MB
+	}
+
+	# BUG-021: a body over the edge limit is refused by Caddy itself; answer in the API's problem format.
+	handle_errors 413 {
+		header Content-Type application/problem+json
+		respond `{"type":"https://tomato-live/problems/payload-too-large","title":"Payload too large","status":413,"detail":"Request body exceeds 1 MB.","instance":"{http.request.uri.path}","code":"payload-too-large"}` 413
 	}
 
 	reverse_proxy app:8080 {

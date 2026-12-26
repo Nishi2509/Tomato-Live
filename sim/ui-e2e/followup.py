@@ -49,15 +49,16 @@ with sync_playwright() as pw:
         cust.reload(); customer_home(cust)
         go_online(rider)
         settled_menu(cust, 'Demo Biryani House')
+        total = f"{2 * price(cust, 'Chicken Biryani') + price(cust, 'Raita'):.2f}"
         for n in ('Chicken Biryani', 'Chicken Biryani', 'Raita'):
             cust.get_by_role('button', name=f'Add one {n}').click()
-        expect(cust.locator('.cartbar .total')).to_have_text('547.00')
+        expect(cust.locator('.cartbar .total')).to_have_text(total)
         O['t0'] = time.time()
         cust.get_by_role('button', name='Place order').click()
         cust.wait_for_url(re.compile('/order/'))
         O['a'] = cust.url.split('/order/')[1]
-        expect(cust.locator('#view')).to_contain_text('Total 547.00')
-        return 'retry: cart total and server total both 547.00'
+        expect(cust.locator('#view')).to_contain_text('Total ' + total)
+        return f'retry: cart total and server total both {total}'
     check('cross-role', '1 customer places order (retry)', t_same_rest, cust)
 
     def t_prep():

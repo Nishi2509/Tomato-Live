@@ -3,6 +3,7 @@ package com.tomatolive.identity.internal;
 import com.tomatolive.identity.ActorDirectory;
 import com.tomatolive.identity.MenuItemInfo;
 import com.tomatolive.identity.RestaurantInfo;
+import com.tomatolive.shared.approval.ApprovalStatus;
 import com.tomatolive.shared.geo.GeoPoint;
 import java.util.List;
 import java.util.Optional;
@@ -33,7 +34,8 @@ class ActorDirectoryImpl implements ActorDirectory {
                         r.getName(),
                         new GeoPoint(r.getLat(), r.getLng()),
                         r.getCell(),
-                        r.getDefaultPrepMinutes()));
+                        r.getDefaultPrepMinutes(),
+                        r.getApprovalStatus() == ApprovalStatus.APPROVED));
     }
 
     @Override

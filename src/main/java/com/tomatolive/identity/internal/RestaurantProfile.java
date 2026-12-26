@@ -1,6 +1,9 @@
 package com.tomatolive.identity.internal;
 
+import com.tomatolive.shared.approval.ApprovalStatus;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.util.UUID;
@@ -17,6 +20,9 @@ class RestaurantProfile {
     private double lng;
     private String cell;
     private int defaultPrepMinutes;
+
+    @Enumerated(EnumType.STRING)
+    private ApprovalStatus approvalStatus;
 
     protected RestaurantProfile() {}
 
@@ -42,5 +48,9 @@ class RestaurantProfile {
 
     int getDefaultPrepMinutes() {
         return defaultPrepMinutes;
+    }
+
+    ApprovalStatus getApprovalStatus() {
+        return approvalStatus;
     }
 }

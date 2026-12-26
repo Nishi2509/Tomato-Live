@@ -27,7 +27,8 @@ class RiderCapacityImpl implements RiderCapacity {
     public boolean reserve(UUID riderId) {
         return update(
                 "UPDATE rider SET pending_offers = pending_offers + 1, version = version + 1"
-                        + " WHERE id = :id AND active_load + pending_offers < capacity",
+                        + " WHERE id = :id AND active_load + pending_offers < capacity"
+                        + " AND approval_status = 'APPROVED'",
                 riderId);
     }
 
@@ -66,7 +67,8 @@ class RiderCapacityImpl implements RiderCapacity {
         }
         Map<UUID, Integer> result = new HashMap<>();
         jdbc.sql("SELECT id, capacity - active_load - pending_offers AS free FROM rider"
-                        + " WHERE id = ANY(:ids) AND active_load + pending_offers < capacity")
+                        + " WHERE id = ANY(:ids) AND active_load + pending_offers < capacity"
+                        + " AND approval_status = 'APPROVED'")
                 .param("ids", riderIds.toArray(UUID[]::new))
                 .query(rs -> {
                     result.put(rs.getObject("id", UUID.class), rs.getInt("free"));

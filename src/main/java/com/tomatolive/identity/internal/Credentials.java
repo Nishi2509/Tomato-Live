@@ -11,6 +11,10 @@ final class Credentials {
 
     static final String EMAIL_PATTERN = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
     static final String PASSWORD_PATTERN = "^(?=.*\\p{L})(?=.*\\d).*$";
+    /** Postgres rejects NUL in text, so it must be a field error rather than a failed insert. */
+    static final String NO_NUL = "[^\\x00]*";
+
+    static final String NO_NUL_MESSAGE = "must not contain NUL characters";
     static final int MIN_PASSWORD = 8;
     static final int MAX_PASSWORD = 72;
 

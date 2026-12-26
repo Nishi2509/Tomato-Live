@@ -2,8 +2,8 @@
 
 An order dispatch and live tracking backend for one city (target: about 50,000 orders a day). It takes paid orders, offers each READY order to the nearest free rider within seconds without ever double-assigning an order or exceeding a rider's capacity, and streams the rider's location, the order status and an ETA to the customer.
 
-- **Live link:** `<LIVE_URL>` (not deployed yet; the deploy steps are in [deploy/RUNBOOK.md](deploy/RUNBOOK.md))
-- **API docs (OpenAPI / Swagger UI):** `<LIVE_URL>/docs`, or `http://localhost:8080/docs` when run locally
+- **Live link:** https://tomato-our-first-choice.duckdns.org (demo UI at `/`, health at `/actuator/health`; how it is hosted is in [Deployment](#deployment))
+- **API docs (OpenAPI / Swagger UI):** https://tomato-our-first-choice.duckdns.org/docs, or `http://localhost:8080/docs` when run locally
 - **Design:** [ARCHITECTURE.md](ARCHITECTURE.md) · **How AI tools were used:** [AI_USAGE.md](AI_USAGE.md)
 
 Stack: Java 17, Spring Boot 4.2.1 (Spring Modulith 2.2), PostgreSQL 18, Redis 8.12, Flyway, Spring Security (JWT resource server), springdoc-openapi, Docker Compose and Caddy for the deployment. It is one deployable, a modular monolith.
@@ -134,10 +134,13 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 
 | Method and path | Who | Purpose |
 |---|---|---|
-| `POST /api/auth/login`, `GET /api/auth/me` | public / any | Login, current actor |
-| `GET /api/restaurants` | any authenticated | Restaurants; a customer with a home location gets those within the delivery radius, closest first, with `distance_km` on each and `filtered_by_distance: true` |
-| `GET /api/restaurants/{id}/menu` | any authenticated | Menu items and prices |
-| `POST /api/orders` (header `Idempotency-Key`) | customer | Create an order in status PLACED; the total is computed server-side |
+| `POST /api/auth/login`, `GET /api/auth/me` | public / any | Login, current actor; `me` adds `approval_status` and `rejection_reason` for restaurants and riders |
+| `POST /api/auth/register` `{email, password, name, home_lat?, home_lng?}` | public | Customer sign-up; replies like login |
+| `POST /api/auth/register/restaurant` `{email, password, name, lat, lng, default_prep_minutes?}` | public | Restaurant sign-up, PENDING until approved; replies like login |
+| `POST /api/auth/register/rider` `{email, password, name, phone?}` | public | Rider sign-up, PENDING until approved; replies like login |
+| `GET /api/restaurants` | any authenticated | Restaurants; a customer with a home location gets those within the delivery radius, closest first, with `distance_km` on each and `filtered_by_distance: true`. Unapproved restaurants are listed only for the admin, with `approval_status` |
+| `GET /api/restaurants/{id}/menu` | any authenticated | Menu items and prices; 404 for an unapproved restaurant unless owner or admin |
+| `POST /api/orders` (header `Idempotency-Key`) | customer | Create an order in status PLACED; the total is computed server-side; 422 `restaurant-not-approved` for an unapproved restaurant |
 | `GET /api/orders/{id}` | owner customer, own restaurant, assigned rider, admin | Order with items, rider, timestamps, `eta_seconds` |
 | `GET /api/orders` (`page`, `size` up to 50) | customer, restaurant, admin | Own orders, newest first |
 | `POST /api/orders/{id}/status` `{"status": ...}` | restaurant, rider, customer, admin per transition | ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED |
@@ -150,6 +153,11 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 | `POST /api/riders/{id}/offers/{offerId}/accept` | the rider (own id) | 200 assigned; 410 after the 30 s timeout; 409 if withdrawn, declined or already accepted |
 | `POST /api/riders/{id}/offers/{offerId}/decline` | the rider | Releases the offer at once |
 | `POST /api/support/ask` `{question, order_id?}` | customer (own orders), admin (needs `order_id`) | AI support answer with tools |
+| `GET /api/admin/users?role=CUSTOMER\|RIDER\|RESTAURANT&status=&q=&page=&size=` | admin | `{items, page, size, total, pending}`, newest first; `status` (riders and restaurants) filters by approval, `q` matches name or email, size up to 100 |
+| `POST /api/admin/approvals/{actorId}/approve` | admin | Approve a restaurant or rider (idempotent; also after a rejection) |
+| `POST /api/admin/approvals/{actorId}/reject` `{reason}` | admin | Reject with a reason of 1-200 characters |
+| `POST /api/admin/restaurants` `{email, password, name, lat, lng, default_prep_minutes?, menu_items?}` | admin | Add an approved restaurant |
+| `POST /api/admin/riders` `{email, password, name, phone?}` | admin | Add an approved rider (capacity 2) |
 | `GET /api/admin/delays` | admin | Delay classifications for ops |
 | `GET`, `PUT /api/admin/settings/delivery` `{"max_delivery_km": 10}` | admin | Read or change the delivery radius |
 | `GET`, `PUT /api/admin/settings/dispatch` `{"radius_steps_km": [2, 4, 6]}` | admin | Read or change the rider search radius steps |
@@ -261,7 +269,7 @@ The body is verified as raw bytes whatever its `Content-Type` (a form-encoded `c
 
 ## Web UI
 
-An optional demo UI is served by the app itself at `/` (for example `http://localhost:8080/`, or `<LIVE_URL>/`). It is plain HTML, CSS and JavaScript in `src/main/resources/static/` (no build step, no npm) and uses only the endpoints in the [API overview](#api-overview) and the SSE stream, on the same origin. Leaflet 1.9.4 (from unpkg, with an integrity hash) and OpenStreetMap tiles draw the maps, so the browser needs internet access for the maps. Only `GET /`, `/index.html` and `/app/**` are public; every `/api/**` rule is unchanged. The token is kept in `sessionStorage`; API text is inserted as text, never as HTML. Errors appear as a toast with the problem `code` and `detail`.
+An optional demo UI is served by the app itself at `/` (for example `http://localhost:8080/`, or https://tomato-our-first-choice.duckdns.org/). It is plain HTML, CSS and JavaScript in `src/main/resources/static/` (no build step, no npm) and uses only the endpoints in the [API overview](#api-overview) and the SSE stream, on the same origin. Leaflet 1.9.4 (from unpkg, with an integrity hash) and OpenStreetMap tiles draw the maps, so the browser needs internet access for the maps. Only `GET /`, `/index.html` and `/app/**` are public; every `/api/**` rule is unchanged. The token is kept in `sessionStorage`; API text is inserted as text, never as HTML. Errors appear as a toast with the problem `code` and `detail`.
 
 | Role | Screen |
 |---|---|
@@ -281,18 +289,18 @@ To take one order through all four roles you can use four browser windows (each 
 |---|---|---|
 | **M1** Auth, roles, validation, one error format | Done | HS256 JWT for customer, restaurant, rider, admin. Bean validation with field-level `errors[]`. RFC 9457 everywhere, including 401/403/404/405/429. `/docs` returns 200. Independent QA: pass |
 | **M2** Order state machine, idempotent creation | Done | Legal transitions only, 409 otherwise, role and owner checks (403), guarded `UPDATE ... WHERE status = :from` so concurrent changes have one winner. `Idempotency-Key` required (400), same key and body replays the stored response, different body 422. Independent QA: pass with 5 minor bugs, all fixed |
-| **M3** Rider locations | Done | Redis GEO plus a presence set, one Lua call per ping, no database write on the hot path. Offline after 60 s. Independent QA: pass; one minor bug (latitude beyond 85.05 gave 500) fixed. Ping latency was measured only on a development machine, not yet on the deployment |
+| **M3** Rider locations | Done | Redis GEO plus a presence set, one Lua call per ping, no database write on the hot path. Offline after 60 s. Independent QA: pass; one minor bug (latitude beyond 85.05 gave 500) fixed. On the deployment, location ping p95 was about 400 ms measured from a laptop in India (mostly network time) |
 | **M4** Dispatch | Done | Postgres job table plus `FOR UPDATE SKIP LOCKED`, nearest free online rider within an expanding radius, 30 s offer, re-offer on expiry, backoff when nobody is free, never dropped. Race tests and load runs show 0 double assignments and 0 over-capacity. Independent QA: pass (100 riders, 300 orders, real 30 s timeout) |
 | **M5** Live tracking and ETA | Done | SSE with Redis pub/sub fan-out; ETA recomputed on every ping and status change. Independent QA: pass (ownership, ordering, no duplicates, heartbeat, end of stream, reconnect, several subscribers, ETA decreasing); access tokens verified absent from the Caddy log |
 | **M6** Payments | Done | HMAC-SHA256 over the raw body, constant-time compare, 300 s tolerance, event-id dedupe, amount check. Deviation: a replayed event returns **409** (the brief says replays must be rejected); flag to switch |
-| **M7** AI support | Done in code, **live provider call not yet verified** | Six server-side tools with ownership checks, strict grounding validator, rule-based fallback. Verified with a fake model and a local stub server; a real Gemini or Groq call has not been made yet (needs a key). Delay classification into a fixed taxonomy: done, with one dormant trigger (see limitations). Independent QA: pass (ownership, rate limit, fallback, delay reasons) |
+| **M7** AI support | Done | Six server-side tools with ownership checks, strict grounding validator, rule-based fallback. Verified with a fake model and a local stub server, and live: the deployment runs with `LLM_PROVIDER=gemini` and real Gemini answers were checked in production QA (Groq is supported but was not exercised live). Delay classification into a fixed taxonomy: done, with one dormant trigger (see limitations). Independent QA: pass (ownership, rate limit, fallback, delay reasons) |
 | **G1** Dispatch race integration tests | Done | Testcontainers, `CyclicBarrier`, repeated runs, invariant sampling |
 | **G2** Simulator | Done | `sim/simulate.mjs`: 100 riders and 200 orders against any deployment |
 | Bonus: rate limiting | Done | Redis Lua token bucket per user or IP, 429 with `Retry-After`; limits are generous on purpose |
 | Bonus: surge-aware assignment | Done | Per-cell demand/supply ratio gives NORMAL, BUSY or SURGE, which widens the search radius, relaxes batching and adds an ETA buffer. `GET /api/admin/surge`. The 30 s offer timeout is kept at every level because it is a tested contract. Independent QA: pass |
 | Bonus: batching | Done, default on (`BATCHING_ENABLED`) | A rider holding one order can be offered a second only if it is on the route (pickup and drop-off proximity); at most 2 orders per rider. Race runs with batching on; independent QA: pass (expiry, cancel of either order, at most 2 per rider, 0 double assignments) |
 | Demo web UI | Done | Optional browser UI at `/` (plain HTML/JS, no build, no new endpoints): login, customer ordering and live tracking map, restaurant, rider and admin screens. See [Web UI](#web-ui) |
-| Deployment, live link | **Not done yet** | Files and runbook are ready and the stack was verified locally through Caddy; the Oracle VM is not created. `<LIVE_URL>` is a placeholder |
+| Deployment, live link | Done | https://tomato-our-first-choice.duckdns.org on a Google Cloud VM (Compose: Caddy with Let's Encrypt HTTPS and HSTS, app, Postgres, Redis). Two production end-to-end QA rounds on 2026-12-26: pass, 0 critical, 0 major; load of 100 riders and 300 orders gave 0 double assignments and 0 over capacity |
 
 ## Known limitations
 
@@ -303,13 +311,16 @@ To take one order through all four roles you can use four browser windows (each 
 - **A trailing slash gives 404** (`/api/riders/{id}/offers/`). `PREPARING` is not a state (the brief's machine has none), so it gives 400.
 - **The streamed ETA is smoothed; `GET /api/orders/{id}` is not.** Near the end of a trip the two can differ by up to about two minutes (for example, about 95 s on the stream against about 6 s from the endpoint with the rider almost at the door). The stream catches up on the next pings.
 - **SSE reconnects get a fresh snapshot, not a replay.** An event published in the first milliseconds after a connect can be missed; a connect-time reconcile and a periodic catch-up repair the status.
-- **The AI answer is strict.** The grounding validator rejects any claim it cannot match to tool data, so some good answers fall back to the plainer rule-based text. English only. The Gemini and Groq calls follow their OpenAI-compatible docs but were not exercised live.
+- **The AI answer is strict.** The grounding validator rejects any claim it cannot match to tool data, so some good answers fall back to the plainer rule-based text. English only. The Gemini call is exercised live on the deployment; Groq follows its OpenAI-compatible docs but was not exercised live.
 - **A client-supplied price is trusted for an item that is not on the restaurant's menu**; items on the menu are priced by the server. A free-text delivery address is accepted and ignored (the customer's home location is used).
 - **Replayed webhook returns 409, not 200** (deliberate, see above).
 - **Greedy dispatch.** Nearest-first with surge and batching tuning; not a global optimum. Distances are haversine times 1.3, with no road routing.
 - **Single VM, no high availability.** The design supports several instances (Redis fan-out, SKIP LOCKED) but only one is deployed. Surge hysteresis state is per instance.
 - **LLM calls block a request thread for up to 10 s.** The rate limit of 10 questions a minute per user bounds the effect. Virtual threads are not enabled (Java 17).
 - **The limiter fails open** if Redis is unavailable, and its limits are generous so they never throttle an evaluator's single-IP load.
+- **No refresh tokens (future work).** Today one access token is issued and it can not be revoked; a restaurant or rider rejected after signing in keeps the token until it expires (the approval gates are checked on every request that matters). Planned: a 15-minute access token plus a rotating refresh token stored hashed, `/api/auth/refresh` with reuse detection, server-side logout, and SSE reconnect when the token is renewed.
+- **One prep time per restaurant (future work).** Per-dish prep time is not modelled.
+- **Rejecting a rider does not take back work already given.** An offer that is already open (30 s) can still be accepted, and accepted orders can still be delivered.
 - A few timing-sensitive race tests are load-sensitive; they were green when run alone, and one accept-versus-expiry test failed once on a cold, loaded machine.
 
 ## Testing
@@ -345,8 +356,9 @@ Local results (development machine, Docker Desktop, so latencies are pessimistic
 | Simulator, 100 riders, 200 orders, 120 km/h, 303 s | 35.6k requests; 202 pickups, 195 deliveries (7 in flight at the stop). **0 and 0.** The SSE of one order showed snapshot, ACCEPTED, READY, READY with rider, PICKED_UP, DELIVERED, end |
 | QA load, real 30 s timeout, 100 riders, 300 orders (3 a second) | All 300 delivered in 242 s, time to offer p50 587 ms and p95 1.3 s, **0 double assignments, 0 over capacity, no 5xx** |
 | Race tests (developer), mini evaluator with batching on | 300 orders, 100 riders: about 185 of the 300 accepted offers were batched; invariants held in three consecutive runs |
+| Production QA load (2026-12-26, deployment, 100 riders, 300 orders) | All 300 paid and assigned; **0 double assignments, 0 over capacity**, no 429; READY to offer p50 0.64 s, p95 26 s; READY to assigned p50 5.7 s, p95 57 s (the tail is when every rider is full) |
 
-One simulator run found that a Redis command timeout surfaced as a 500; it now returns 503 with `Retry-After: 1`. All numbers are from a development machine, not the deployment: re-measure on the Oracle VM. The simulator runs were recorded before batching was finished; the batching-on numbers come from the race tests in the last row.
+One simulator run found that a Redis command timeout surfaced as a 500; it now returns 503 with `Retry-After: 1`. The rows above are from a development machine; the last row is from the deployment. The simulator runs were recorded before batching was finished; the batching-on numbers come from the race tests in the last row.
 
 ## Why the packages are organised by module, not by layer
 
@@ -377,4 +389,4 @@ src/main/resources/db/migration/   V1 schema, V2 constraints and indexes, V3 del
 
 ## Deployment
 
-`Dockerfile` (multi-stage, Temurin 17, non-root), `compose.prod.yaml` (Caddy with automatic HTTPS, app, Postgres, Redis, memory limits, health checks, restart policies, log rotation), `deploy/Caddyfile`, `deploy/backup.sh` (nightly `pg_dump`, keeps 7) and the step-by-step [deploy/RUNBOOK.md](deploy/RUNBOOK.md) for an Oracle Cloud Always Free ARM VM with a DuckDNS hostname. The stack was brought up and exercised locally through Caddy (health, docs, login, an order end to end, webhook negatives, SSE headers, timing and heartbeats). It has not been deployed to a public host yet.
+`Dockerfile` (multi-stage, Temurin 17, non-root), `compose.prod.yaml` (Caddy with automatic HTTPS, app, Postgres, Redis, memory limits, health checks, restart policies, log rotation), `deploy/Caddyfile`, `deploy/backup.sh` (nightly `pg_dump`, keeps 7) and the step-by-step [deploy/RUNBOOK.md](deploy/RUNBOOK.md) for a Linux VM with a DuckDNS hostname (written for Oracle Cloud; the same steps were used on Google Cloud). **Live:** https://tomato-our-first-choice.duckdns.org runs on a Google Cloud e2-medium VM (asia-south1, Ubuntu 24.04, 4 GB RAM plus 2 GB swap) with `compose.prod.yaml` and a small override that sets the JVM heap to 1 GB and Postgres `shared_buffers` to 256 MB. HTTP redirects to HTTPS; the certificate is from Let's Encrypt via Caddy.

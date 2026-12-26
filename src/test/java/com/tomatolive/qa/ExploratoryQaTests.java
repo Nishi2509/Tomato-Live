@@ -143,7 +143,8 @@ class ExploratoryQaTests extends QaSupport {
                     + "y".repeat(size) + "\",\"data\":{\"order_id\":\"" + id + "\",\"amount\":1}}";
             Response res = postWebhook(big, signature(SECRET, now(), big));
             assertThat(res.statusCode()).as("%d bytes", size).isEqualTo(413);
-            assertThat(res.contentType()).contains("json");
+            assertThat(res.contentType()).as("BUG-019").contains("application/problem+json");
+            assertThat(res.jsonPath().getString("code")).isEqualTo("payload-too-large");
             assertThat(res.asString()).doesNotContain("Exception").doesNotContain("at com.");
         }
         assertThat((String) get(c, id).path("payment_status")).isEqualTo("UNPAID");

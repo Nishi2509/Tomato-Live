@@ -55,6 +55,9 @@ public class DispatchEngine {
 
     private record Reserved(Candidate candidate) {}
 
+    /** The wide search looks at this many times the candidate limit (1000 riders by default). */
+    private static final int WIDE_SEARCH_FACTOR = 20;
+
     private final JobRepository jobs;
     private final OfferRepository offers;
     private final RiderLocator locator;
@@ -233,32 +236,57 @@ public class DispatchEngine {
         return search(context, Set.of(latest), lastOffered);
     }
 
-    /** One pass over the radius steps; {@code lastOffered} (may be empty) orders candidates oldest-offer first. */
+    /**
+     * One pass over the radius steps; {@code lastOffered} (may be empty) orders candidates oldest-offer first.
+     *
+     * <p>The location store knows nothing about approval or load, so riders who can not take the order may fill the
+     * whole candidate limit. A larger radius would then return the same nearest page, so the remaining steps are
+     * replaced by one wider search at the largest radius: at most one extra GEO search and one extra free-slot query
+     * per pass, which matters when the whole fleet is busy.
+     */
     private Reserved search(DispatchContext context, Set<UUID> excluded, Map<UUID, Instant> lastOffered) {
-        for (int radius : policy.radiusStepsMeters(context, settings.radiusStepsMeters())) {
-            List<NearbyRider> nearby = locator.nearbyOnline(context.pickup(), radius, config.candidateLimit()).stream()
-                    .filter(n -> !excluded.contains(n.riderId()))
-                    .toList();
-            if (nearby.isEmpty()) {
-                continue;
+        List<Integer> radii = policy.radiusStepsMeters(context, settings.radiusStepsMeters());
+        int limit = config.candidateLimit();
+        for (int radius : radii) {
+            List<NearbyRider> found = locator.nearbyOnline(context.pickup(), radius, limit);
+            Reserved reserved = reserveFirst(context, found, excluded, lastOffered);
+            if (reserved != null) {
+                return reserved;
             }
-            Map<UUID, Integer> free =
-                    capacity.freeSlots(nearby.stream().map(NearbyRider::riderId).toList());
-            List<Candidate> eligible = nearby.stream()
-                    .filter(n -> free.containsKey(n.riderId()))
-                    .map(n -> new Candidate(n.riderId(), n.distanceMeters(), free.get(n.riderId())))
-                    .toList();
-            // batching only filters and flags candidates (reads); the reserve below is still the sole capacity guard
-            List<Candidate> ranked = batching.rerank(context, policy.rank(context, batching.filter(context, eligible)));
-            if (!lastOffered.isEmpty()) {
-                ranked = ranked.stream()
-                        .sorted(Comparator.comparing(c -> lastOffered.getOrDefault(c.riderId(), Instant.MIN)))
-                        .toList();
+            if (found.size() >= limit) {
+                List<NearbyRider> wide =
+                        locator.nearbyOnline(context.pickup(), radii.get(radii.size() - 1), limit * WIDE_SEARCH_FACTOR);
+                return reserveFirst(context, wide, excluded, lastOffered);
             }
-            for (Candidate candidate : ranked) {
-                if (capacity.reserve(candidate.riderId())) {
-                    return new Reserved(candidate);
-                }
+        }
+        return null;
+    }
+
+    private Reserved reserveFirst(
+            DispatchContext context, List<NearbyRider> found, Set<UUID> excluded, Map<UUID, Instant> lastOffered) {
+        List<NearbyRider> nearby =
+                found.stream().filter(n -> !excluded.contains(n.riderId())).toList();
+        if (nearby.isEmpty()) {
+            return null;
+        }
+        // only APPROVED riders with a free slot come back (REQ-023); reserve below enforces both again
+        Map<UUID, Integer> free =
+                capacity.freeSlots(nearby.stream().map(NearbyRider::riderId).toList());
+        List<Candidate> eligible = nearby.stream()
+                .filter(n -> free.containsKey(n.riderId()))
+                .map(n -> new Candidate(n.riderId(), n.distanceMeters(), free.get(n.riderId())))
+                .limit(config.candidateLimit()) // nearest first; bounds the batching reads of a wide search
+                .toList();
+        // batching only filters and flags candidates (reads); the reserve below is still the sole capacity guard
+        List<Candidate> ranked = batching.rerank(context, policy.rank(context, batching.filter(context, eligible)));
+        if (!lastOffered.isEmpty()) {
+            ranked = ranked.stream()
+                    .sorted(Comparator.comparing(c -> lastOffered.getOrDefault(c.riderId(), Instant.MIN)))
+                    .toList();
+        }
+        for (Candidate candidate : ranked) {
+            if (capacity.reserve(candidate.riderId())) {
+                return new Reserved(candidate);
             }
         }
         return null;
