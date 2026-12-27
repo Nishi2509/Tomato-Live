@@ -22,7 +22,8 @@ class PoliciesTests {
         "POST,/api/riders/abc/offers/o1/accept,default,false",
         "POST,/api/orders/abc/status,default,false",
         "GET,/api/orders/abc,default,false",
-        "GET,/api/orders,default,false"
+        "GET,/api/orders,default,false",
+        "POST,/api/me/password,login,false"
     })
     void resolvesPolicy(String method, String path, String policy, boolean perIp) {
         assertThat(Policies.resolve(method, path)).contains(new Policies.Match(policy, perIp));

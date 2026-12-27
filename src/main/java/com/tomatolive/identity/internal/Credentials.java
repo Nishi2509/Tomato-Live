@@ -22,11 +22,15 @@ final class Credentials {
 
     /** BCrypt reads only the first 72 bytes; multi-byte characters can exceed that within 72 chars. */
     static void requireBcryptSafe(String password) {
+        requireBcryptSafe(password, "password");
+    }
+
+    static void requireBcryptSafe(String password, String field) {
         if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD) {
             throw new ApiException(
                     ErrorCode.VALIDATION_FAILED,
                     "Request validation failed.",
-                    List.of(Map.of("field", "password", "message", "must be at most 72 bytes")));
+                    List.of(Map.of("field", field, "message", "must be at most 72 bytes")));
         }
     }
 }

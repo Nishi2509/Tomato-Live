@@ -535,10 +535,16 @@ with sync_playwright() as pw:
 
     def t_pickup():
         t = time.time()
+        # steps are gated: before pickup only the pickup steps work
+        expect(ride(rider, O['a']).get_by_role('button', name='Drive to customer')).to_be_disabled()
+        expect(ride(rider, O['a']).get_by_role('button', name='Delivered')).to_be_disabled()
         ride(rider, O['a']).get_by_role('button', name='Picked up').click()
         expect(cust.locator('.stepper li').nth(3)).to_have_class(re.compile('done'))
         TIMINGS['Picked up -> customer timeline'] = time.time() - t
         expect(ride(rider, O['a']).get_by_role('button', name='Delivered')).to_be_enabled()
+        # and after pickup there is no way back
+        expect(ride(rider, O['a']).get_by_role('button', name='Drive to pickup')).to_be_disabled()
+        expect(ride(rider, O['a']).get_by_role('button', name='Picked up')).to_be_disabled()
         a = pins(cust)
         ride(rider, O['a']).get_by_role('button', name='Drive to customer').click()
         cust.wait_for_timeout(6000)

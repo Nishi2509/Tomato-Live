@@ -36,6 +36,8 @@ final class Policies {
             rule(HttpMethod.POST, "/api/auth/login", "login", true),
             rule(HttpMethod.POST, "/api/auth/register", "register", true),
             rule(HttpMethod.POST, "/api/auth/register/*", "register", true),
+            // Guesses the current password, so as strict as login, but per signed-in user.
+            rule(HttpMethod.POST, "/api/me/password", "login", false),
             rule(HttpMethod.POST, "/api/support/ask", "support", false),
             rule(HttpMethod.POST, "/api/riders/*/location", "ping", false),
             rule(HttpMethod.POST, "/api/orders", "orders", false),

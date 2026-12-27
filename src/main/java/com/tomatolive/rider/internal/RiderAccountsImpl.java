@@ -4,6 +4,7 @@ import com.tomatolive.rider.RiderAccounts;
 import com.tomatolive.shared.approval.ApprovalStatus;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,25 @@ class RiderAccountsImpl implements RiderAccounts {
                         .param("status", status.name())
                         .param("reason", reason)
                         .param("at", Timestamp.from(reviewedAt))
+                        .param("id", riderId)
+                        .update()
+                == 1;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> phone(UUID riderId) {
+        return jdbc.sql("SELECT phone FROM rider WHERE id = :id AND phone IS NOT NULL")
+                .param("id", riderId)
+                .query(String.class)
+                .optional();
+    }
+
+    @Override
+    @Transactional
+    public boolean updatePhone(UUID riderId, String phone) {
+        return jdbc.sql("UPDATE rider SET phone = :phone, version = version + 1 WHERE id = :id")
+                        .param("phone", phone)
                         .param("id", riderId)
                         .update()
                 == 1;

@@ -22,9 +22,16 @@ class AdminUserService {
     private final RiderAccounts riders;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final ProfileService profiles;
 
     AdminUserService(
-            AdminUserQueries queries, AppUserRepository users, RiderAccounts riders, JdbcClient jdbc, Clock clock) {
+            AdminUserQueries queries,
+            AppUserRepository users,
+            RiderAccounts riders,
+            JdbcClient jdbc,
+            Clock clock,
+            ProfileService profiles) {
+        this.profiles = profiles;
         this.queries = queries;
         this.users = users;
         this.riders = riders;
@@ -46,6 +53,15 @@ class AdminUserService {
                 size,
                 queries.count(role, status, needle),
                 pending);
+    }
+
+    /** Edits a listed account (admins are not listed) with the fields of its role; returns the updated row. */
+    @Transactional
+    AdminUserItem update(UUID actorId, ProfileUpdateRequest request) {
+        AppUser user =
+                users.findById(actorId).filter(u -> u.getRole() != Role.ADMIN).orElseThrow(AdminUserService::notFound);
+        profiles.apply(actorId, user.getRole(), request);
+        return queries.find(UserRole.valueOf(user.getRole().name()), actorId).orElseThrow(AdminUserService::notFound);
     }
 
     /** Records the decision ({@code reason} is null on approval) and returns the updated list row. */

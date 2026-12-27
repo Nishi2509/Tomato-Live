@@ -426,9 +426,251 @@
     return marker.bindTooltip(label).addTo(map);
   }
 
+  /**
+   * Helpers for a pair of latitude and longitude inputs: "Use my current location" fills them from the
+   * browser, and "Pick on map" opens a small map where a click or a pin drag fills them. Typing in the
+   * inputs moves the pin. The map is built on first open, so a hidden form never sizes a map it cannot see.
+   */
+  function locationPicker(ctx, latIn, lngIn, prefix) {
+    const status = h('small', { class: 'muted', 'aria-live': 'polite' });
+    const mapEl = h('div', { class: 'map map-pick', id: prefix + '-map', hidden: true });
+    let map = null;
+    let pin = null;
+    const current = () => {
+      const lat = Number(latIn.value);
+      const lng = Number(lngIn.value);
+      return latIn.value !== '' && lngIn.value !== '' && Math.abs(lat) <= 85 && Math.abs(lng) <= 180 ? [lat, lng] : null;
+    };
+    const showPin = (pos, pan) => {
+      if (!map || !pos) return;
+      if (!pin) {
+        pin = dot(map, pos, '#cf2e22', 'Selected location', 8, 'home');
+        pin.dragging.enable();
+        pin.on('dragend', () => {
+          const p = pin.getLatLng();
+          set(p.lat, p.lng, false);
+        });
+      } else pin.setLatLng(pos);
+      if (pan) map.panTo(pos);
+    };
+    const set = (lat, lng, pan) => {
+      latIn.value = lat.toFixed(6);
+      lngIn.value = lng.toFixed(6);
+      status.textContent = 'Selected: ' + latIn.value + ', ' + lngIn.value;
+      showPin([lat, lng], pan);
+    };
+    for (const input of [latIn, lngIn]) {
+      input.addEventListener('change', () => {
+        const pos = current();
+        if (pos) status.textContent = 'Selected: ' + latIn.value + ', ' + lngIn.value;
+        showPin(pos, true);
+      });
+    }
+
+    const mapBtn = h('button', { type: 'button', class: 'sm', id: prefix + '-pick', 'aria-expanded': 'false' }, icon('pin'), 'Pick on map');
+    mapBtn.addEventListener('click', () => {
+      const open = mapEl.hidden;
+      mapEl.hidden = !open;
+      mapBtn.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      if (!map) {
+        map = makeMap(ctx, mapEl, current() || [START_POS.lat, START_POS.lng]);
+        if (!map) return;
+        map.on('click', (e) => set(e.latlng.lat, e.latlng.lng, false));
+      }
+      map.invalidateSize();
+      showPin(current(), true);
+      status.textContent = 'Click the map or drag the pin to set the location.';
+    });
+
+    const gpsBtn = h('button', { type: 'button', class: 'sm', id: prefix + '-locate' }, icon('pin'), 'Use my current location');
+    if (!navigator.geolocation) gpsBtn.hidden = true;
+    gpsBtn.addEventListener('click', () => {
+      gpsBtn.disabled = true;
+      status.textContent = 'Getting your location...';
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          gpsBtn.disabled = false;
+          if (!ctx.alive) return;
+          set(p.coords.latitude, p.coords.longitude, true);
+          status.textContent += ' (accuracy about ' + Math.round(p.coords.accuracy) + ' m)';
+        },
+        (e) => {
+          gpsBtn.disabled = false;
+          if (!ctx.alive) return;
+          status.textContent = e.code === 1
+            ? 'Location permission was denied. Use "Pick on map" or type the numbers.'
+            : 'Could not get your location. Use "Pick on map" or type the numbers.';
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
+      );
+    });
+    return h('div', { class: 'stack loc-pick' }, h('div', { class: 'row' }, gpsBtn, mapBtn), status, mapEl);
+  }
+
+  // ---- profile: your own, and the admin editing an account ------------------------------------
+  let closeDialog = null;
+
+  /**
+   * A modal outside the view, so background refreshes never touch what is typed. build(ctx, close) gets its own
+   * context for the location picker; the dialog is discarded when closed or when the route changes.
+   */
+  function showDialog(id, iconName, title, build) {
+    if (closeDialog) closeDialog();
+    const ctx = makeCtx();
+    const dialog = h('dialog', { class: 'modal', id, 'aria-labelledby': id + '-title' });
+    // Also run directly: the close event is queued, and the view may be gone by the time it fires.
+    const discard = () => {
+      if (!ctx.alive) return;
+      ctx.stop();
+      dialog.remove();
+      closeDialog = null;
+    };
+    const close = () => {
+      dialog.close();
+      discard();
+    };
+    dialog.addEventListener('close', discard);
+    add(dialog, [
+      h('div', { class: 'modal-head' },
+        h('h2', { id: id + '-title' }, icon(iconName), title),
+        h('button', { class: 'sm', type: 'button', 'aria-label': 'Close', onclick: close }, icon('x'))),
+      build(ctx, close),
+    ]);
+    document.body.append(dialog);
+    closeDialog = close;
+    dialog.showModal();
+  }
+
+  const labelled = (label, input, hint) =>
+    h('div', { class: 'field' }, h('label', { for: input.id }, label), input, hint ? h('small', { class: 'muted' }, hint) : null);
+
+  /** A form whose submit shows errors inside the dialog; send() returns false if there was nothing to send. */
+  function dialogForm(buttonText, send, ...content) {
+    const error = errorLine();
+    const button = h('button', { class: 'primary', type: 'submit' }, buttonText);
+    return h('form', {
+      class: 'stack',
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        error.say();
+        button.disabled = true;
+        try {
+          if ((await send()) === false) error.say('Nothing has changed.');
+        } catch (e) {
+          error.say(e.message); // the form keeps its values
+        } finally {
+          button.disabled = false;
+        }
+      },
+    }, content, h('div', { class: 'row' }, button), error);
+  }
+
+  /**
+   * Inputs for the editable fields of user's role (the field names of the profile and admin list answers).
+   * changes() gives only what differs, so an untouched value is never written back.
+   */
+  function profileEditor(ctx, user, prefix) {
+    const name = h('input', { id: prefix + '-name', value: user.name || '', maxLength: 100, required: true, autocomplete: 'off' });
+    const nodes = [labelled(user.role === 'RESTAURANT' ? 'Restaurant name' : 'Name', name)];
+    let phone = null;
+    if (user.role === 'RIDER') {
+      phone = h('input', { id: prefix + '-phone', type: 'tel', value: user.phone || '', pattern: PHONE_PATTERN, title: PHONE_HINT, autocomplete: 'off' });
+      nodes.push(labelled('Phone (optional)', phone, PHONE_HINT));
+    }
+    const keys = { CUSTOMER: ['home_lat', 'home_lng'], RESTAURANT: ['lat', 'lng'] }[user.role];
+    let lat = null;
+    let lng = null;
+    if (keys) {
+      const restaurant = user.role === 'RESTAURANT';
+      const limit = restaurant ? 85.05 : 90;
+      const text = (v) => (v == null ? '' : String(v));
+      lat = h('input', { id: prefix + '-lat', type: 'number', step: 'any', min: -limit, max: limit, value: text(user[keys[0]]), required: restaurant });
+      lng = h('input', { id: prefix + '-lng', type: 'number', step: 'any', min: -180, max: 180, value: text(user[keys[1]]), required: restaurant });
+      nodes.push(
+        h('div', { class: 'row2' },
+          labelled(restaurant ? 'Restaurant latitude' : 'Delivery latitude', lat),
+          labelled(restaurant ? 'Restaurant longitude' : 'Delivery longitude', lng)),
+        locationPicker(ctx, lat, lng, prefix + '-loc'),
+        h('small', { class: 'muted' }, 'A new location applies to new orders only.'),
+      );
+    }
+    function changes() {
+      const body = {};
+      if (name.value.trim() !== (user.name || '')) body.name = name.value.trim();
+      if (phone && phone.value.trim() !== (user.phone || '')) body.phone = phone.value.trim();
+      if (lat) {
+        const now = [optNum(lat), optNum(lng)];
+        if (now[0] !== (user[keys[0]] ?? undefined) || now[1] !== (user[keys[1]] ?? undefined)) {
+          if (now[0] === undefined || now[1] === undefined) throw new Error('Give both latitude and longitude.');
+          body[keys[0]] = now[0];
+          body[keys[1]] = now[1];
+        }
+      }
+      return body;
+    }
+    return { nodes, changes };
+  }
+
+  async function openProfile(button) {
+    const view0 = current;
+    button.disabled = true;
+    let me;
+    try {
+      me = await api('GET', '/api/me/profile');
+    } finally {
+      button.disabled = false;
+    }
+    if (current !== view0 || !auth) return; // the user moved on while it loaded
+    showDialog('profile-dialog', 'user', 'Your profile', (ctx, close) => {
+      const editor = profileEditor(ctx, me, 'profile');
+      const oldPass = h('input', { id: 'profile-current-password', type: 'password', required: true, maxLength: 72, autocomplete: 'current-password' });
+      const newPass = h('input', { id: 'profile-new-password', type: 'password', required: true, minLength: 8, maxLength: 72, autocomplete: 'new-password' });
+      return [
+        h('p', { class: 'muted profile-id' }, (me.email || '') + ' (' + me.role.toLowerCase() + ')'),
+        dialogForm('Save profile', async () => {
+          const body = editor.changes();
+          if (!Object.keys(body).length) return false;
+          await api('PATCH', '/api/me/profile', { body, quiet: true });
+          close();
+          toast('Profile saved.');
+          // a new home location changes which restaurants are in range and their distances
+          window.dispatchEvent(new CustomEvent('tl:profile-saved'));
+        }, editor.nodes),
+        h('h3', {}, 'Change password'),
+        dialogForm('Change password', async () => {
+          await api('POST', '/api/me/password', { body: { current_password: oldPass.value, new_password: newPass.value }, quiet: true });
+          close();
+          toast('Password changed.');
+        },
+        labelled('Current password', oldPass),
+        labelled('New password', newPass, '8 to 72 characters, with a letter and a digit.')),
+      ];
+    });
+  }
+
+  /** The admin's edit dialog for one row of an account list; done(id) reloads the list. */
+  function editUser(user, done) {
+    showDialog('edit-user-dialog', 'user', 'Edit account', (ctx, close) => {
+      const editor = profileEditor(ctx, user, 'edit');
+      return [
+        h('p', { class: 'muted profile-id' }, (user.email || 'no email') + ' (' + user.role.toLowerCase() + ')'),
+        dialogForm('Save changes', async () => {
+          const body = editor.changes();
+          if (!Object.keys(body).length) return false;
+          await api('PATCH', '/api/admin/users/' + encodeURIComponent(user.id), { body, quiet: true });
+          close();
+          toast('Account saved.');
+          done(user.id);
+        }, editor.nodes),
+      ];
+    });
+  }
+
   // ---- router ----------------------------------------------------------------------------------
   function route() {
     if (current) current.stop();
+    if (closeDialog) closeDialog();
     const ctx = (current = makeCtx());
     view.replaceChildren();
     renderTopbar();
@@ -461,13 +703,15 @@
     if (!brand.firstChild) fill(brand, icon('tomato'), 'Tomato Live');
     document.getElementById('who').textContent = auth ? auth.email + ' (' + auth.role.toLowerCase() + ')' : '';
     document.getElementById('logout').hidden = !auth;
+    document.getElementById('profile-open').hidden = !auth;
   }
 
   document.getElementById('logout').addEventListener('click', () => logout(false));
+  document.getElementById('profile-open').addEventListener('click', (ev) => openProfile(ev.currentTarget).catch(() => {}));
   window.addEventListener('hashchange', route);
 
   // ---- login -----------------------------------------------------------------------------------
-  function loginView() {
+  function loginView(ctx) {
     const email = h('input', { type: 'email', placeholder: 'you@example.com', id: 'login-email', autocomplete: 'username' });
     const password = h('input', { type: 'password', placeholder: 'password', id: 'login-password', autocomplete: 'current-password' });
 
@@ -500,10 +744,12 @@
     const roleFields = {
       customer: h('fieldset', { class: 'plain stack' },
         h('div', { class: 'row2' }, field('Delivery latitude', rLat), field('Delivery longitude', rLng)),
+        locationPicker(ctx, rLat, rLng, 'reg-loc'),
         h('small', { class: 'muted' }, 'Orders are delivered here. The default is near the demo restaurants.'),
       ),
       restaurant: h('fieldset', { class: 'plain stack' },
         h('div', { class: 'row2' }, field('Restaurant latitude', oLat), field('Restaurant longitude', oLng)),
+        locationPicker(ctx, oLat, oLng, 'reg-rest-loc'),
         field('Prep minutes (optional)', oPrep, '1 to 120.'),
         h('small', { class: 'muted' }, 'Customers see your restaurant after an admin approves it.'),
       ),
@@ -908,6 +1154,9 @@
       ),
     );
     loadRestaurants().catch(() => {});
+    const onProfileSaved = () => loadRestaurants().catch(() => {});
+    window.addEventListener('tl:profile-saved', onProfileSaved);
+    ctx.onLeave(() => window.removeEventListener('tl:profile-saved', onProfileSaved));
     ctx.poll(loadOrders, 4000);
   }
 
@@ -1554,12 +1803,20 @@
                 'div',
                 { class: 'card flat' },
                 h('div', {}, h('strong', {}, 'Order ', short(o.id)), ' ', badge(o.status || '')),
+                // Steps in order. Each button works only at its step: the drive buttons only move the dot on the
+                // map (demo GPS, no status change); Picked up and Delivered change the status, and the server
+                // also refuses any skip or backward move.
                 h('div', { class: 'row', style: 'margin-top:8px' },
-                  h('button', { type: 'button', 'data-key': 'topickup:' + o.id, onclick: () => driveTo(p, 'to pickup') }, 'Drive to pickup'),
+                  h('button', { type: 'button', disabled: o.status !== 'READY', 'data-key': 'topickup:' + o.id, onclick: () => driveTo(p, 'to pickup') }, 'Drive to pickup'),
                   h('button', { class: 'primary', type: 'button', disabled: o.status !== 'READY', 'data-key': 'picked:' + o.id, onclick: () => move(o, 'PICKED_UP') }, 'Picked up'),
-                  h('button', { type: 'button', 'data-key': 'todrop:' + o.id, onclick: () => driveTo(d, 'to customer') }, 'Drive to customer'),
+                  h('button', { type: 'button', disabled: o.status !== 'PICKED_UP', 'data-key': 'todrop:' + o.id, onclick: () => driveTo(d, 'to customer') }, 'Drive to customer'),
                   h('button', { class: 'primary', type: 'button', disabled: o.status !== 'PICKED_UP', 'data-key': 'delivered:' + o.id, onclick: () => move(o, 'DELIVERED') }, 'Delivered'),
                 ),
+                h('small', { class: 'muted' }, o.status === 'READY'
+                  ? 'Next: drive to the restaurant, then press Picked up. Drive buttons only move your dot on the map (demo GPS).'
+                  : o.status === 'PICKED_UP'
+                    ? 'Next: drive to the customer, then press Delivered. Drive buttons only move your dot on the map (demo GPS).'
+                    : ''),
               );
             })
           : [empty('bag', 'No active order', 'Accept an offer to get one.')],
@@ -1799,6 +2056,7 @@
         h('div', { class: 'field' }, h('label', { for: 'ar-lat' }, 'Latitude'), f.lat),
         h('div', { class: 'field' }, h('label', { for: 'ar-lng' }, 'Longitude'), f.lng),
       ),
+      locationPicker(ctx, f.lat, f.lng, 'ar-loc'),
       h('h3', { style: 'margin-top:16px' }, 'Starter menu items (optional)'),
       starterBox,
       h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'sm', type: 'button', onclick: addStarterRow }, '+ Add starter item'), addRestBtn),
@@ -2118,7 +2376,13 @@
 
     /** After approve or reject: focus the row's remaining button, else the search box. */
     function changed(id) {
-      focusNext = ['approve:' + id, 'reject:' + id];
+      focusNext = ['approve:' + id, 'reject:' + id, 'edit:' + id];
+      paint.reset();
+      load();
+    }
+
+    function edited(id) {
+      focusNext = ['edit:' + id];
       paint.reset();
       load();
     }
@@ -2139,8 +2403,11 @@
     const place = (lat, lng) => (lat == null || lng == null ? 'not set' : Number(lat).toFixed(4) + ', ' + Number(lng).toFixed(4));
     const approvalCell = (u) =>
       h('div', {}, badge(u.approval_status || ''), u.approval_status === 'REJECTED' && u.rejection_reason ? h('div', { class: 'small muted reason' }, u.rejection_reason) : null);
+    const editButton = (u) =>
+      h('button', { class: 'sm', type: 'button', 'data-key': 'edit:' + u.id, 'aria-label': 'Edit ' + u.name, 'aria-haspopup': 'dialog', onclick: () => editUser(u, edited) }, 'Edit');
     const actions = (u) =>
       h('span', { class: 'row' },
+        editButton(u),
         u.approval_status !== 'APPROVED'
           ? h('button', { class: 'primary sm', type: 'button', 'data-key': 'approve:' + u.id, 'aria-label': 'Approve ' + u.name, onclick: (ev) => approve(u, ev.currentTarget) }, 'Approve')
           : null,
@@ -2150,7 +2417,7 @@
       );
 
     const COLUMNS = {
-      CUSTOMER: [['Customer', who], ['Home location', (u) => place(u.home_lat, u.home_lng)], ['Joined', joined]],
+      CUSTOMER: [['Customer', who], ['Home location', (u) => place(u.home_lat, u.home_lng)], ['Joined', joined], ['Actions', editButton]],
       RIDER: [
         ['Rider', who],
         ['Phone', (u) => u.phone || ''],

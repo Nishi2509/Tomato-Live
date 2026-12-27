@@ -139,6 +139,8 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 | `POST /api/auth/register` `{email, password, name, home_lat?, home_lng?}` | public | Customer sign-up; replies like login |
 | `POST /api/auth/register/restaurant` `{email, password, name, lat, lng, default_prep_minutes?}` | public | Restaurant sign-up, PENDING until approved; replies like login |
 | `POST /api/auth/register/rider` `{email, password, name, phone?}` | public | Rider sign-up, PENDING until approved; replies like login |
+| `GET`, `PATCH /api/me/profile` `{name?, phone?, home_lat?, home_lng?, lat?, lng?}` | any authenticated (own) | `{id, role, email, name, phone, home_lat, home_lng, lat, lng}`; absent fields stay unchanged. `name` is the restaurant name for a restaurant (409 `conflict` if another restaurant has it), `phone` is for riders (empty removes it), `home_*` for customers, `lat`/`lng` for restaurants; a wrong-role field is 400. Email and role are not editable |
+| `POST /api/me/password` `{current_password, new_password}` | any authenticated (own) | 204; 400 `wrong-current-password`; 403 `forbidden` for the shared demo accounts (their published passwords must keep working). Tokens already issued stay valid until they expire (24 h) |
 | `GET /api/restaurants` | any authenticated | Restaurants; a customer with a home location gets those within the delivery radius, closest first, with `distance_km` on each and `filtered_by_distance: true`. Unapproved restaurants are listed only for the admin, with `approval_status` |
 | `GET /api/restaurants/{id}/menu` | any authenticated | Menu items and prices; 404 for an unapproved restaurant unless owner or admin |
 | `POST /api/orders` (header `Idempotency-Key`) | customer | Create an order in status PLACED; the total is computed server-side; 422 `restaurant-not-approved` for an unapproved restaurant |
@@ -155,6 +157,7 @@ Interactive docs and the OpenAPI document: `GET /docs` (Swagger UI for browsers,
 | `POST /api/riders/{id}/offers/{offerId}/decline` | the rider | Releases the offer at once |
 | `POST /api/support/ask` `{question, order_id?}` | customer (own orders), admin (needs `order_id`) | AI support answer with tools |
 | `GET /api/admin/users?role=CUSTOMER\|RIDER\|RESTAURANT&status=&q=&page=&size=` | admin | `{items, page, size, total, pending}`, newest first; `status` (riders and restaurants) filters by approval, `q` matches name or email, size up to 100 |
+| `PATCH /api/admin/users/{actorId}` | admin | Edit a customer, rider or restaurant with the fields of `PATCH /api/me/profile` for its role; returns the list row; 404 unknown id or an admin |
 | `POST /api/admin/approvals/{actorId}/approve` | admin | Approve a restaurant or rider (idempotent; also after a rejection) |
 | `POST /api/admin/approvals/{actorId}/reject` `{reason}` | admin | Reject with a reason of 1-200 characters |
 | `POST /api/admin/restaurants` `{email, password, name, lat, lng, default_prep_minutes?, menu_items?}` | admin | Add an approved restaurant |
@@ -302,6 +305,7 @@ To take one order through all four roles you can use four browser windows (each 
 | Bonus: batching | Done, default on (`BATCHING_ENABLED`) | A rider holding one order can be offered a second only if it is on the route (pickup and drop-off proximity); at most 2 orders per rider. Race runs with batching on; independent QA: pass (expiry, cancel of either order, at most 2 per rider, 0 double assignments) |
 | Demo web UI | Done | Optional browser UI at `/` (plain HTML/JS, no build, no new endpoints): login, customer ordering and live tracking map, restaurant, rider and admin screens. See [Web UI](#web-ui) |
 | Extras beyond the brief | Done | Restaurant list and menu management, customer sign-up, Pay now (mock), restaurant and rider self-registration with admin approval (unapproved riders get no offers, unapproved restaurants are hidden), admin user lists, admin-set delivery radius and rider search radius, optional "Use my location" for riders. Independent QA locally and on the live site: pass |
+| Profile editing | Done | Every role edits its own name (and phone or location) and changes its password; the admin edits any customer, rider or restaurant. A new location applies to new orders only |
 | Deployment, live link | Done | https://tomato-our-first-choice.duckdns.org on a Google Cloud VM (Compose: Caddy with Let's Encrypt HTTPS and HSTS, app, Postgres, Redis). Two production end-to-end QA rounds on 2026-12-26: pass, 0 critical, 0 major; load of 100 riders and 300 orders gave 0 double assignments and 0 over capacity |
 
 ## Known limitations
@@ -321,6 +325,7 @@ To take one order through all four roles you can use four browser windows (each 
 - **LLM calls block a request thread for up to 10 s.** The rate limit of 10 questions a minute per user bounds the effect. Virtual threads are not enabled (Java 17).
 - **The limiter fails open** if Redis is unavailable, and its limits are generous so they never throttle an evaluator's single-IP load.
 - **No refresh tokens (future work).** Today one access token is issued and it can not be revoked; a restaurant or rider rejected after signing in keeps the token until it expires (the approval gates are checked on every request that matters). Planned: a 15-minute access token plus a rotating refresh token stored hashed, `/api/auth/refresh` with reuse detection, server-side logout, and SSE reconnect when the token is renewed.
+- **A password change does not sign other sessions out.** Tokens already issued stay valid until they expire (24 h).
 - **One prep time per restaurant (future work).** Per-dish prep time is not modelled.
 - **Rejecting a rider does not take back work already given.** An offer that is already open (30 s) can still be accepted, and accepted orders can still be delivered.
 - A few timing-sensitive race tests are load-sensitive; they were green when run alone, and one accept-versus-expiry test failed once on a cold, loaded machine.

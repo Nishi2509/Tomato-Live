@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -43,6 +44,15 @@ class AdminUserController {
         AdminUserPage found = users.list(role, status, q, page, size);
         return new AdminUserPage(
                 presence.apply(found.items()), found.page(), found.size(), found.total(), found.pending());
+    }
+
+    @PatchMapping("/api/admin/users/{actorId}")
+    @Operation(
+            summary = "Edit a customer, rider or restaurant (ADMIN only)",
+            description = "Same fields and rules as PATCH /api/me/profile, by the target account's role. Email, role,"
+                    + " approval and password are not editable. 400 invalid, 404 unknown, 409 restaurant name taken.")
+    AdminUserItem update(@PathVariable UUID actorId, @Valid @RequestBody ProfileUpdateRequest request) {
+        return presence.apply(List.of(users.update(actorId, request))).get(0);
     }
 
     @PostMapping("/api/admin/approvals/{actorId}/approve")
